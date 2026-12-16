@@ -55,6 +55,7 @@ android {
 
 dependencies {
     implementation(projects.core.model)
+    implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.collections.immutable)
 
     implementation(libs.google.oboe)
