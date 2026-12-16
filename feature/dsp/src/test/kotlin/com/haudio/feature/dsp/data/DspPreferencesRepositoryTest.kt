@@ -78,10 +78,20 @@ class DspPreferencesRepositoryTest {
             assertFalse(savedList.first().isBuiltIn)
             assertEquals(3.5f, savedList.first().gainsDb[0])
 
+            val updatedGains = List(DspSettings.BAND_COUNT) { 5.0f }.toImmutableList()
+            repository.saveCustomPreset(EqPreset(name = "Studio", gainsDb = updatedGains))
+            val overwrittenList = awaitItem()
+            assertEquals(1, overwrittenList.size)
+            assertEquals(5.0f, overwrittenList.first().gainsDb[0])
+
             repository.updateSettings { it.copy(activePresetName = "Studio") }
             repository.deleteCustomPreset("Studio")
 
-            assertEquals(emptyList<EqPreset>(), awaitItem())
+            var afterDelete = awaitItem()
+            while (afterDelete.isNotEmpty()) {
+                afterDelete = awaitItem()
+            }
+            assertEquals(emptyList<EqPreset>(), afterDelete)
             cancelAndIgnoreRemainingEvents()
         }
 

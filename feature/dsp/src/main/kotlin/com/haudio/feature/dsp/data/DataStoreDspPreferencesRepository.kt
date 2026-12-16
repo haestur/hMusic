@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.haudio.core.model.DspSettings
@@ -16,12 +17,15 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,11 +42,27 @@ public class DataStoreDspPreferencesRepository @Inject constructor(
 ) : DspPreferencesRepository {
 
     override val dspSettings: Flow<DspSettings> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
         .map { prefs -> prefs.toDspSettings() }
+        .distinctUntilChanged()
         .flowOn(ioDispatcher)
 
     override val customPresets: Flow<List<EqPreset>> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
         .map { prefs -> decodePresets(prefs[KEY_CUSTOM_PRESETS]) }
+        .distinctUntilChanged()
         .flowOn(ioDispatcher)
 
     override suspend fun updateSettings(transform: (DspSettings) -> DspSettings): Unit =
