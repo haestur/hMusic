@@ -3,12 +3,12 @@ package com.haudio.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-public enum class EqFilterType {
-    PEAKING,
-    LOW_SHELF,
-    HIGH_SHELF,
-    LOW_PASS,
-    HIGH_PASS,
+public enum class EqFilterType(public val nativeCode: Int) {
+    PEAKING(0),
+    LOW_SHELF(1),
+    HIGH_SHELF(2),
+    LOW_PASS(3),
+    HIGH_PASS(4),
 }
 
 @Serializable

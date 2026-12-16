@@ -36,6 +36,8 @@ public:
 
     FFmpegDecoder(const FFmpegDecoder&) = delete;
     FFmpegDecoder& operator=(const FFmpegDecoder&) = delete;
+    FFmpegDecoder(FFmpegDecoder&& other) noexcept;
+    FFmpegDecoder& operator=(FFmpegDecoder&& other) noexcept;
 
     bool openFd(int fd);
     void close();

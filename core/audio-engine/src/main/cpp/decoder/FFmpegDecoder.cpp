@@ -53,6 +53,45 @@ void FFmpegDecoder::SwrDeleter::operator()(SwrContext* swr) const noexcept {
     }
 }
 
+FFmpegDecoder::FFmpegDecoder(FFmpegDecoder&& other) noexcept
+    : fdCtx_(std::move(other.fdCtx_)),
+      avioCtx_(std::move(other.avioCtx_)),
+      formatCtx_(std::move(other.formatCtx_)),
+      codecCtx_(std::move(other.codecCtx_)),
+      frame_(std::move(other.frame_)),
+      packet_(std::move(other.packet_)),
+      swrCtx_(std::move(other.swrCtx_)),
+      audioStreamIndex_(other.audioStreamIndex_),
+      outputSampleRateHz_(other.outputSampleRateHz_),
+      decoderFlushed_(other.decoderFlushed_),
+      streamInfo_(std::move(other.streamInfo_)) {
+    other.audioStreamIndex_ = -1;
+    other.decoderFlushed_ = false;
+    other.streamInfo_ = DecodedStreamInfo{};
+}
+
+FFmpegDecoder& FFmpegDecoder::operator=(FFmpegDecoder&& other) noexcept {
+    if (this != &other) {
+        close();
+        fdCtx_ = std::move(other.fdCtx_);
+        avioCtx_ = std::move(other.avioCtx_);
+        formatCtx_ = std::move(other.formatCtx_);
+        codecCtx_ = std::move(other.codecCtx_);
+        frame_ = std::move(other.frame_);
+        packet_ = std::move(other.packet_);
+        swrCtx_ = std::move(other.swrCtx_);
+        audioStreamIndex_ = other.audioStreamIndex_;
+        outputSampleRateHz_ = other.outputSampleRateHz_;
+        decoderFlushed_ = other.decoderFlushed_;
+        streamInfo_ = std::move(other.streamInfo_);
+
+        other.audioStreamIndex_ = -1;
+        other.decoderFlushed_ = false;
+        other.streamInfo_ = DecodedStreamInfo{};
+    }
+    return *this;
+}
+
 FFmpegDecoder::~FFmpegDecoder() {
     close();
 }

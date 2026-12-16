@@ -6,15 +6,6 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.serialization.Serializable
 
 @Serializable
-public enum class EqFilterType(public val nativeCode: Int) {
-    PEAKING(0),
-    LOW_SHELF(1),
-    HIGH_SHELF(2),
-    LOW_PASS(3),
-    HIGH_PASS(4),
-}
-
-@Serializable
 public data class PeqBand(
     public val frequencyHz: Float = 1000f,
     public val gainDb: Float = 0f,
