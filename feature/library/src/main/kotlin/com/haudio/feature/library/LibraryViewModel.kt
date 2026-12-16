@@ -3,6 +3,7 @@ package com.haudio.feature.library
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.haudio.core.audioengine.PlaybackController
 import com.haudio.core.database.dao.FolderDao
 import com.haudio.core.database.dao.PlaylistDao
 import com.haudio.core.database.dao.TrackDao
@@ -15,8 +16,11 @@ import com.haudio.core.model.AudioFolder
 import com.haudio.core.model.AudioTrack
 import com.haudio.core.model.LibraryScanState
 import com.haudio.core.model.Playlist
+import com.haudio.core.model.ShortTrackFilter
 import com.haudio.core.model.TrackSortOrder
+import com.haudio.core.model.UserPreferences
 import com.haudio.core.source.api.LocalLibraryScanner
+import com.haudio.core.source.api.UserPreferencesRepository
 import com.haudio.feature.library.di.DefaultDispatcher
 import com.haudio.feature.library.di.IoDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,8 +34,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -54,8 +58,9 @@ public data class LibraryUiState(
     val artists: ImmutableList<Artist> = persistentListOf(),
     val playlists: ImmutableList<Playlist> = persistentListOf(),
     val folders: ImmutableList<AudioFolder> = persistentListOf(),
-    val selectedPlaylist: Playlist? = null,
-    val selectedPlaylistTracks: ImmutableList<AudioTrack> = persistentListOf(),
+    val playlistGridColumns: Int = UserPreferences.DEFAULT_PLAYLIST_COLUMNS,
+    val autoScanOnLaunch: Boolean = true,
+    val shortTrackFilter: ShortTrackFilter = ShortTrackFilter.OFF,
     val scanState: LibraryScanState = LibraryScanState.Idle,
     val hasAudioPermission: Boolean = false,
     val isLoading: Boolean = true,
@@ -67,6 +72,11 @@ public sealed interface LibraryUiIntent {
     public data class UpdateSortOrder(public val sortOrder: TrackSortOrder) : LibraryUiIntent
     public data class UpdatePermissionStatus(public val granted: Boolean) : LibraryUiIntent
     public data object TriggerScan : LibraryUiIntent
+    public data class PlayTrack(
+        public val track: AudioTrack,
+        public val queue: List<AudioTrack>,
+    ) : LibraryUiIntent
+
     public data class AddSafFolder(
         public val uri: String,
         public val name: String,
@@ -81,13 +91,7 @@ public sealed interface LibraryUiIntent {
     ) : LibraryUiIntent
 
     public data class DeletePlaylist(public val playlistId: Long) : LibraryUiIntent
-    public data class SelectPlaylist(public val playlistId: Long?) : LibraryUiIntent
     public data class AddTrackToPlaylist(
-        public val playlistId: Long,
-        public val trackId: String,
-    ) : LibraryUiIntent
-
-    public data class RemoveTrackFromPlaylist(
         public val playlistId: Long,
         public val trackId: String,
     ) : LibraryUiIntent
@@ -100,6 +104,8 @@ public class LibraryViewModel @Inject constructor(
     private val playlistDao: PlaylistDao,
     private val folderDao: FolderDao,
     private val localLibraryScanner: LocalLibraryScanner,
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val playbackController: PlaybackController,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
@@ -107,37 +113,53 @@ public class LibraryViewModel @Inject constructor(
     private val subTabFlow = MutableStateFlow(LibrarySubTab.TRACKS)
     private val searchQueryFlow = MutableStateFlow("")
     private val sortOrderFlow = MutableStateFlow(TrackSortOrder.TITLE)
-    private val selectedPlaylistIdFlow = MutableStateFlow<Long?>(null)
     private val hasAudioPermissionFlow = MutableStateFlow(false)
+    private var autoScanTriggered = false
+
+    private val preferencesFlow = userPreferencesRepository.preferences
+        .distinctUntilChanged()
 
     private val filteredTracksFlow = combine(
         searchQueryFlow,
         sortOrderFlow,
-    ) { query, sortOrder ->
-        query.trim() to sortOrder
-    }.flatMapLatest { (query, sortOrder) ->
-        trackDao.observeTracks(query = query, sortOrder = sortOrder.name)
-            .map { entities -> entities.map { it.toDomain() } }
+        preferencesFlow.map { it.shortTrackFilter }.distinctUntilChanged(),
+    ) { query, sortOrder, shortFilter ->
+        Triple(query.trim(), sortOrder, shortFilter.minDurationMs)
+    }.flatMapLatest { (query, sortOrder, minDurationMs) ->
+        trackDao.observeTracks(
+            query = query,
+            sortOrder = sortOrder.name,
+            minDurationMs = minDurationMs,
+        ).map { entities -> entities.map { it.toDomain() } }
     }.flowOn(ioDispatcher)
 
-    private val allTracksFlow = trackDao.observeTracks(query = "", sortOrder = TrackSortOrder.TITLE.name)
-        .map { entities -> entities.map { it.toDomain() } }
-        .flowOn(ioDispatcher)
-
-    private val playlistsFlow = playlistDao.observePlaylistsWithCount()
-        .map { items -> items.map { it.toDomain() }.toImmutableList() }
-        .flowOn(ioDispatcher)
-
-    private val selectedPlaylistTracksFlow = selectedPlaylistIdFlow
-        .flatMapLatest { playlistId ->
-            if (playlistId == null) {
-                flowOf(persistentListOf())
-            } else {
-                playlistDao.observeTracksForPlaylist(playlistId)
-                    .map { entities -> entities.map { it.toDomain() }.toImmutableList() }
-            }
+    private val allTracksFlow = preferencesFlow
+        .map { it.shortTrackFilter.minDurationMs }
+        .distinctUntilChanged()
+        .flatMapLatest { minDurationMs ->
+            trackDao.observeTracks(
+                query = "",
+                sortOrder = TrackSortOrder.TITLE.name,
+                minDurationMs = minDurationMs,
+            ).map { entities -> entities.map { it.toDomain() } }
         }
         .flowOn(ioDispatcher)
+
+    private val playlistsFlow = combine(
+        playlistDao.observePlaylistsWithCount(),
+        playlistDao.observePlaylistArtworks(),
+    ) { playlists, artworkRows ->
+        val artMap = artworkRows
+            .groupBy { it.playlistId }
+            .mapValues { (_, rows) ->
+                rows.map { it.albumArtUri }
+                    .distinct()
+                    .take(4)
+            }
+        playlists.map { row ->
+            row.toDomain(artworkUris = artMap[row.id].orEmpty())
+        }.toImmutableList()
+    }.flowOn(ioDispatcher)
 
     private val foldersFlow = combine(
         folderDao.observeAll(),
@@ -168,20 +190,9 @@ public class LibraryViewModel @Inject constructor(
         libraryContentFlow,
         playlistsFlow,
         foldersFlow,
-        selectedPlaylistIdFlow,
-        selectedPlaylistTracksFlow,
+        preferencesFlow,
         localLibraryScanner.scanState,
-    ) { values ->
-        val content = values[0] as LibraryContentSnapshot
-        @Suppress("UNCHECKED_CAST")
-        val playlists = values[1] as ImmutableList<Playlist>
-        @Suppress("UNCHECKED_CAST")
-        val folders = values[2] as ImmutableList<AudioFolder>
-        val selectedPlaylistId = values[3] as Long?
-        @Suppress("UNCHECKED_CAST")
-        val selectedPlaylistTracks = values[4] as ImmutableList<AudioTrack>
-        val scanState = values[5] as LibraryScanState
-
+    ) { content, playlists, folders, prefs, scanState ->
         LibraryUiState(
             subTab = content.subTab,
             searchQuery = content.searchQuery,
@@ -191,8 +202,9 @@ public class LibraryViewModel @Inject constructor(
             artists = content.artists,
             playlists = playlists,
             folders = folders,
-            selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId },
-            selectedPlaylistTracks = selectedPlaylistTracks,
+            playlistGridColumns = prefs.playlistGridColumns,
+            autoScanOnLaunch = prefs.autoScanOnLaunch,
+            shortTrackFilter = prefs.shortTrackFilter,
             scanState = scanState,
             hasAudioPermission = content.hasAudioPermission,
             isLoading = false,
@@ -211,20 +223,44 @@ public class LibraryViewModel @Inject constructor(
             is LibraryUiIntent.UpdatePermissionStatus -> {
                 val wasGranted = hasAudioPermissionFlow.value
                 hasAudioPermissionFlow.value = intent.granted
-                if (intent.granted && !wasGranted) {
-                    triggerScan()
+                if (intent.granted && !wasGranted && !autoScanTriggered) {
+                    autoScanTriggered = true
+                    triggerScanIfEnabled()
                 }
             }
 
             LibraryUiIntent.TriggerScan -> triggerScan()
+            is LibraryUiIntent.PlayTrack -> {
+                val index = intent.queue.indexOfFirst { it.id == intent.track.id }.coerceAtLeast(0)
+                playbackController.playQueue(tracks = intent.queue, startIndex = index)
+            }
+
             is LibraryUiIntent.AddSafFolder -> addSafFolder(intent.uri, intent.name, intent.displayPath)
             is LibraryUiIntent.RemoveSafFolder -> removeSafFolder(intent.uri)
             is LibraryUiIntent.CreatePlaylist -> createPlaylist(intent.name)
             is LibraryUiIntent.RenamePlaylist -> renamePlaylist(intent.playlistId, intent.newName)
             is LibraryUiIntent.DeletePlaylist -> deletePlaylist(intent.playlistId)
-            is LibraryUiIntent.SelectPlaylist -> selectedPlaylistIdFlow.value = intent.playlistId
             is LibraryUiIntent.AddTrackToPlaylist -> addTrackToPlaylist(intent.playlistId, intent.trackId)
-            is LibraryUiIntent.RemoveTrackFromPlaylist -> removeTrackFromPlaylist(intent.playlistId, intent.trackId)
+        }
+    }
+
+    public fun tracksForFolder(folder: AudioFolder): List<AudioTrack> =
+        uiState.value.tracks.filter { track ->
+            if (folder.isSafTree) {
+                track.uri.startsWith(folder.uri) || track.filePath.startsWith(folder.path)
+            } else {
+                track.filePath.substringBeforeLast('/') == folder.path
+            }
+        }
+
+    private fun triggerScanIfEnabled() {
+        viewModelScope.launch(ioDispatcher) {
+            if (uiState.value.autoScanOnLaunch) {
+                val safUris = folderDao.getAllOnce()
+                    .filter { it.isSafTree }
+                    .map { it.uri }
+                localLibraryScanner.scan(safFolderUris = safUris)
+            }
         }
     }
 
@@ -302,9 +338,6 @@ public class LibraryViewModel @Inject constructor(
     private fun deletePlaylist(playlistId: Long) {
         viewModelScope.launch(ioDispatcher) {
             playlistDao.deletePlaylistById(playlistId)
-            if (selectedPlaylistIdFlow.value == playlistId) {
-                selectedPlaylistIdFlow.value = null
-            }
         }
     }
 
@@ -321,24 +354,15 @@ public class LibraryViewModel @Inject constructor(
         }
     }
 
-    private fun removeTrackFromPlaylist(
-        playlistId: Long,
-        trackId: String,
-    ) {
-        viewModelScope.launch(ioDispatcher) {
-            playlistDao.removeTrackFromPlaylist(
-                playlistId = playlistId,
-                trackId = trackId,
-            )
-        }
-    }
-
     private fun buildAlbums(tracks: List<AudioTrack>): ImmutableList<Album> =
-        tracks.groupBy { "${it.album}__${it.albumArtist.ifBlank { it.artist }}" }
-            .map { (key, albumTracks) ->
+        tracks.groupBy { track ->
+            val albumArtist = track.albumArtist.ifBlank { track.artist }
+            Album.createId(track.album, albumArtist)
+        }
+            .map { (albumId, albumTracks) ->
                 val first = albumTracks.first()
                 Album(
-                    id = key,
+                    id = albumId,
                     title = first.album,
                     artist = first.albumArtist.ifBlank { first.artist },
                     year = albumTracks.maxOfOrNull { it.year } ?: 0,

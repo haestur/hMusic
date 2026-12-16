@@ -9,4 +9,6 @@ public data class Playlist(
     public val trackCount: Int,
     public val createdAtEpochSec: Long,
     public val updatedAtEpochSec: Long,
+    public val totalDurationMs: Long = 0L,
+    public val artworkUris: List<String> = emptyList(),
 )

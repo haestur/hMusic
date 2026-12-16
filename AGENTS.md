@@ -28,6 +28,7 @@ Follow **Clean Architecture + MVI** across a multi-module Gradle (Kotlin DSL) wo
 - `:feature:dsp` — Graphic EQ, Parametric EQ, AutoEQ importer, Crossfeed, Limiter UI.
 - `:feature:analyzer` — Audio properties viewer, FFT spectrogram renderer, DR meter.
 - `:feature:tageditor` — Single and batch tag editing UI.
+- `:feature:settings` — App appearance (`Material 3` / `Liquid Glass`), library & playback preferences UI (`DataStore`).
 
 ### Architectural Constraints (HARD RULES)
 1. **No cross-feature dependencies:** `:feature:*` modules must NEVER depend on each other. Navigate via `:app` routes.

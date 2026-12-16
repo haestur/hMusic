@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -34,8 +36,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +67,8 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.haudio.core.designsystem.components.HAudioGlassSurface
+import com.haudio.core.designsystem.components.pressBounce
 import com.haudio.core.model.Album
 import com.haudio.core.model.Artist
 import com.haudio.core.model.AudioTrack
@@ -77,8 +79,9 @@ import java.util.Locale
 
 @Composable
 public fun LibraryRoute(
-    onTrackClick: (AudioTrack) -> Unit,
+    onAlbumClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    topContentPadding: PaddingValues = PaddingValues(),
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -100,7 +103,8 @@ public fun LibraryRoute(
         state = state,
         onIntent = viewModel::onIntent,
         onRequestPermission = { permissionLauncher.launch(requiredPermission) },
-        onTrackClick = onTrackClick,
+        onAlbumClick = { album -> onAlbumClick(album.id) },
+        topContentPadding = topContentPadding,
         modifier = modifier,
     )
 }
@@ -111,19 +115,22 @@ public fun LibraryScreen(
     state: LibraryUiState,
     onIntent: (LibraryUiIntent) -> Unit,
     onRequestPermission: () -> Unit,
-    onTrackClick: (AudioTrack) -> Unit,
+    onAlbumClick: (Album) -> Unit,
     modifier: Modifier = Modifier,
+    topContentPadding: PaddingValues = PaddingValues(),
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<AudioTrack?>(null) }
 
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = topContentPadding.calculateTopPadding()),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -245,6 +252,8 @@ public fun LibraryScreen(
             }
         }
 
+        val listBottomPadding = topContentPadding.calculateBottomPadding() + 120.dp
+
         when (state.subTab) {
             LibrarySubTab.TRACKS -> {
                 if (state.tracks.isEmpty()) {
@@ -258,7 +267,7 @@ public fun LibraryScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 8.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
                     ) {
                         items(
                             items = state.tracks,
@@ -266,7 +275,9 @@ public fun LibraryScreen(
                         ) { track ->
                             TrackListItem(
                                 track = track,
-                                onClick = { onTrackClick(track) },
+                                onClick = {
+                                    onIntent(LibraryUiIntent.PlayTrack(track = track, queue = state.tracks))
+                                },
                                 onAddToPlaylistClick = { trackForPlaylistDialog = track },
                             )
                         }
@@ -280,7 +291,7 @@ public fun LibraryScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 8.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
                     ) {
                         items(
                             items = state.albums,
@@ -288,10 +299,7 @@ public fun LibraryScreen(
                         ) { album ->
                             AlbumListItem(
                                 album = album,
-                                onClick = {
-                                    onIntent(LibraryUiIntent.UpdateSearchQuery(album.title))
-                                    onIntent(LibraryUiIntent.SelectSubTab(LibrarySubTab.TRACKS))
-                                },
+                                onClick = { onAlbumClick(album) },
                             )
                         }
                     }
@@ -304,7 +312,7 @@ public fun LibraryScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 8.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = listBottomPadding),
                     ) {
                         items(
                             items = state.artists,
@@ -347,11 +355,10 @@ private fun AudioPermissionCard(
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    HAudioGlassSurface(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        ),
+        shape = RoundedCornerShape(20.dp),
+        tintColor = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -391,10 +398,16 @@ public fun TrackListItem(
     onAddToPlaylistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressBounce(interactionSource, pressedScale = 0.985f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -496,10 +509,16 @@ private fun AlbumListItem(
     album: Album,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressBounce(interactionSource, pressedScale = 0.985f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -608,7 +627,7 @@ private fun EmptyLibraryState(
 }
 
 @Composable
-private fun AddToPlaylistDialog(
+internal fun AddToPlaylistDialog(
     track: AudioTrack,
     playlists: List<Playlist>,
     onAddTrack: (Long) -> Unit,
@@ -701,15 +720,15 @@ public fun formatBadgeText(track: AudioTrack): String {
     val rateKhz = if (track.sampleRateHz > 0) {
         val khz = track.sampleRateHz / 1000.0
         if (track.sampleRateHz % 1000 == 0) {
-            "${track.sampleRateHz / 1000}kHz"
+            "${track.sampleRateHz / 1000} kHz"
         } else {
-            String.format(Locale.US, "%.1fkHz", khz)
+            String.format(Locale.US, "%.1f kHz", khz)
         }
     } else {
         null
     }
     return when {
-        track.bitDepth > 0 && rateKhz != null -> "$fmt • ${track.bitDepth}-bit/$rateKhz"
+        track.bitDepth > 0 && rateKhz != null -> "$fmt • ${track.bitDepth}-bit / $rateKhz"
         track.bitrateKbps > 0 -> "$fmt • ${track.bitrateKbps} kbps"
         rateKhz != null -> "$fmt • $rateKhz"
         else -> fmt
@@ -718,9 +737,14 @@ public fun formatBadgeText(track: AudioTrack): String {
 
 public fun formatDurationMs(durationMs: Long): String {
     val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
-    val minutes = totalSec / 60L
+    val hours = totalSec / 3600L
+    val minutes = (totalSec % 3600L) / 60L
     val seconds = totalSec % 60L
-    return String.format(Locale.US, "%d:%02d", minutes, seconds)
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
 }
 
 private fun requiredAudioReadPermission(): String =

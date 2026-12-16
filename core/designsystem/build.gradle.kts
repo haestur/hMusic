@@ -34,8 +34,11 @@ android {
 }
 
 dependencies {
+    api(projects.core.model)
     api(platform(libs.androidx.compose.bom))
     api(libs.bundles.compose)
+    api(libs.haze)
+    api(libs.haze.materials)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.palette.ktx)

@@ -1,33 +1,35 @@
 package com.haudio.feature.library
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,29 +39,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.haudio.core.model.AudioTrack
+import coil3.compose.AsyncImage
+import com.haudio.core.designsystem.components.HAudioGlassSurface
+import com.haudio.core.designsystem.components.liquidGlass
+import com.haudio.core.designsystem.components.pressBounce
+import com.haudio.core.designsystem.theme.LocalVisualStyle
 import com.haudio.core.model.Playlist
+import com.haudio.core.model.UserPreferences
+import com.haudio.core.model.VisualStyle
 import kotlinx.collections.immutable.ImmutableList
 
 @Composable
 public fun PlaylistsRoute(
-    onTrackClick: (AudioTrack) -> Unit,
+    onPlaylistClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    topContentPadding: PaddingValues = PaddingValues(),
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     PlaylistsScreen(
         playlists = state.playlists,
-        selectedPlaylist = state.selectedPlaylist,
-        selectedPlaylistTracks = state.selectedPlaylistTracks,
-        availableTracks = state.tracks,
+        gridColumns = state.playlistGridColumns,
+        onPlaylistClick = onPlaylistClick,
         onIntent = viewModel::onIntent,
-        onTrackClick = onTrackClick,
+        topContentPadding = topContentPadding,
         modifier = modifier,
     )
 }
@@ -67,56 +77,27 @@ public fun PlaylistsRoute(
 @Composable
 public fun PlaylistsScreen(
     playlists: ImmutableList<Playlist>,
-    selectedPlaylist: Playlist?,
-    selectedPlaylistTracks: ImmutableList<AudioTrack>,
-    availableTracks: ImmutableList<AudioTrack>,
+    gridColumns: Int,
+    onPlaylistClick: (Long) -> Unit,
     onIntent: (LibraryUiIntent) -> Unit,
-    onTrackClick: (AudioTrack) -> Unit,
     modifier: Modifier = Modifier,
+    topContentPadding: PaddingValues = PaddingValues(),
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
-    var showAddTracksDialog by remember { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (selectedPlaylist == null) {
-                        showCreateDialog = true
-                    } else {
-                        showAddTracksDialog = true
-                    }
-                },
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = if (selectedPlaylist == null) {
-                        "Создать плейлист"
-                    } else {
-                        "Добавить треки в плейлист"
-                    },
-                )
-            }
-        },
-    ) { innerPadding ->
-        if (selectedPlaylist != null) {
-            PlaylistDetailContent(
-                playlist = selectedPlaylist,
-                tracks = selectedPlaylistTracks,
-                onBackClick = { onIntent(LibraryUiIntent.SelectPlaylist(null)) },
-                onTrackClick = onTrackClick,
-                onRemoveTrackClick = { track ->
-                    onIntent(LibraryUiIntent.RemoveTrackFromPlaylist(selectedPlaylist.id, track.id))
-                },
-                modifier = Modifier.padding(innerPadding),
-            )
-        } else if (playlists.isEmpty()) {
+    val safeColumns = gridColumns.coerceIn(
+        UserPreferences.MIN_PLAYLIST_COLUMNS,
+        UserPreferences.MAX_PLAYLIST_COLUMNS,
+    )
+    val bottomPadding = topContentPadding.calculateBottomPadding() + 120.dp
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (playlists.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(top = topContentPadding.calculateTopPadding(), bottom = bottomPadding)
                     .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -127,24 +108,42 @@ public fun PlaylistsScreen(
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(vertical = 8.dp),
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(safeColumns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = topContentPadding.calculateTopPadding() + 12.dp,
+                    bottom = bottomPadding,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(
                     items = playlists,
                     key = { it.id },
                 ) { playlist ->
-                    PlaylistListItem(
+                    PlaylistGridTile(
                         playlist = playlist,
-                        onClick = { onIntent(LibraryUiIntent.SelectPlaylist(playlist.id)) },
+                        onClick = { onPlaylistClick(playlist.id) },
                         onRenameClick = { playlistToRename = playlist },
                         onDeleteClick = { onIntent(LibraryUiIntent.DeletePlaylist(playlist.id)) },
                     )
                 }
             }
+        }
+
+        FloatingActionButton(
+            onClick = { showCreateDialog = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = topContentPadding.calculateBottomPadding() + 108.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Создать плейлист",
+            )
         }
     }
 
@@ -174,147 +173,239 @@ public fun PlaylistsScreen(
             onDismiss = { playlistToRename = null },
         )
     }
-
-    if (showAddTracksDialog && selectedPlaylist != null) {
-        SelectTrackForPlaylistDialog(
-            playlist = selectedPlaylist,
-            availableTracks = availableTracks,
-            onSelectTrack = { track ->
-                onIntent(LibraryUiIntent.AddTrackToPlaylist(selectedPlaylist.id, track.id))
-                showAddTracksDialog = false
-            },
-            onDismiss = { showAddTracksDialog = false },
-        )
-    }
 }
 
 @Composable
-private fun PlaylistListItem(
+private fun PlaylistGridTile(
     playlist: Playlist,
     onClick: () -> Unit,
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
-    Row(
+    var menuExpanded by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val visualStyle = LocalVisualStyle.current
+
+    HAudioGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .pressBounce(interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        shape = RoundedCornerShape(22.dp),
     ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = playlist.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${playlist.trackCount} трек(ов)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onRenameClick) {
-            Icon(
-                imageVector = Icons.Rounded.Edit,
-                contentDescription = "Переименовать",
-            )
-        }
-        IconButton(onClick = onDeleteClick) {
-            Icon(
-                imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = "Удалить",
-            )
+        if (visualStyle == VisualStyle.LIQUID_GLASS) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+            ) {
+                PlaylistArtworkMosaic(
+                    artworkUris = playlist.artworkUris,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .liquidGlass(
+                            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp),
+                            blurRadius = 24.dp,
+                        )
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlaylistTileMeta(
+                        playlist = playlist,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PlaylistTileMenu(
+                        expanded = menuExpanded,
+                        onExpandChange = { menuExpanded = it },
+                        onRenameClick = onRenameClick,
+                        onDeleteClick = onDeleteClick,
+                    )
+                }
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                PlaylistArtworkMosaic(
+                    artworkUris = playlist.artworkUris,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlaylistTileMeta(
+                        playlist = playlist,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PlaylistTileMenu(
+                        expanded = menuExpanded,
+                        onExpandChange = { menuExpanded = it },
+                        onRenameClick = onRenameClick,
+                        onDeleteClick = onDeleteClick,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun PlaylistDetailContent(
-    playlist: Playlist,
-    tracks: ImmutableList<AudioTrack>,
-    onBackClick: () -> Unit,
-    onTrackClick: (AudioTrack) -> Unit,
-    onRemoveTrackClick: (AudioTrack) -> Unit,
+private fun PlaylistArtworkMosaic(
+    artworkUris: List<String>,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBackClick) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Назад к плейлистам",
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = playlist.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${tracks.size} трек(ов)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    when {
+        artworkUris.size >= 4 -> {
+            Column(modifier = modifier) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    AsyncImage(
+                        model = artworkUris[0],
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    AsyncImage(
+                        model = artworkUris[1],
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    AsyncImage(
+                        model = artworkUris[2],
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    AsyncImage(
+                        model = artworkUris[3],
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         }
 
-        if (tracks.isEmpty()) {
+        artworkUris.isNotEmpty() -> {
+            AsyncImage(
+                model = artworkUris.first(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = modifier,
+            )
+        }
+
+        else -> {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
+                modifier = modifier.background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.tertiaryContainer,
+                        ),
+                    ),
+                ),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "Плейлист пуст. Нажмите +, чтобы добавить трек.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 4.dp),
-            ) {
-                items(
-                    items = tracks,
-                    key = { it.id },
-                ) { track ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            TrackListItem(
-                                track = track,
-                                onClick = { onTrackClick(track) },
-                            )
-                        }
-                        IconButton(onClick = { onRemoveTrackClick(track) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.RemoveCircleOutline,
-                                contentDescription = "Убрать из плейлиста",
-                            )
-                        }
-                    }
-                }
-            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistTileMeta(
+    playlist: Playlist,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = playlist.name,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "${playlist.trackCount} тр. • ${formatDurationMs(playlist.totalDurationMs)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PlaylistTileMenu(
+    expanded: Boolean,
+    onExpandChange: (Boolean) -> Unit,
+    onRenameClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+) {
+    Box {
+        IconButton(
+            onClick = { onExpandChange(true) },
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Действия с плейлистом",
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandChange(false) },
+        ) {
+            DropdownMenuItem(
+                text = { Text("Переименовать") },
+                onClick = {
+                    onExpandChange(false)
+                    onRenameClick()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Удалить") },
+                onClick = {
+                    onExpandChange(false)
+                    onDeleteClick()
+                },
+            )
         }
     }
 }
@@ -352,64 +443,6 @@ private fun PlaylistNameDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Отмена")
-            }
-        },
-    )
-}
-
-@Composable
-private fun SelectTrackForPlaylistDialog(
-    playlist: Playlist,
-    availableTracks: ImmutableList<AudioTrack>,
-    onSelectTrack: (AudioTrack) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Добавить в «${playlist.name}»") },
-        text = {
-            if (availableTracks.isEmpty()) {
-                Text(
-                    text = "Библиотека пуста. Сначала просканируйте аудиофайлы.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp),
-                ) {
-                    items(
-                        items = availableTracks,
-                        key = { it.id },
-                    ) { track ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectTrack(track) }
-                                .padding(vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${track.artist} • ${track.format}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Закрыть")
             }
         },
     )

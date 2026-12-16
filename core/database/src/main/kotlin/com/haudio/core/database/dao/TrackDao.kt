@@ -13,12 +13,13 @@ public interface TrackDao {
     @Query(
         """
         SELECT * FROM tracks
-        WHERE (
-            :query = ''
-            OR title LIKE '%' || :query || '%'
-            OR artist LIKE '%' || :query || '%'
-            OR album LIKE '%' || :query || '%'
-        )
+        WHERE duration_ms >= :minDurationMs
+            AND (
+                :query = ''
+                OR title LIKE '%' || :query || '%'
+                OR artist LIKE '%' || :query || '%'
+                OR album LIKE '%' || :query || '%'
+            )
         ORDER BY
             CASE WHEN :sortOrder = 'TITLE' THEN title END COLLATE NOCASE ASC,
             CASE WHEN :sortOrder = 'ARTIST' THEN artist END COLLATE NOCASE ASC,
@@ -30,6 +31,7 @@ public interface TrackDao {
     public fun observeTracks(
         query: String = "",
         sortOrder: String = "TITLE",
+        minDurationMs: Long = 0L,
     ): Flow<List<TrackEntity>>
 
     @Query(

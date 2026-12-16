@@ -53,12 +53,14 @@ public fun AudioTrack.toEntity(): TrackEntity = TrackEntity(
     sourceId = sourceId,
 )
 
-public fun PlaylistWithTrackCount.toDomain(): Playlist = Playlist(
+public fun PlaylistWithTrackCount.toDomain(artworkUris: List<String> = emptyList()): Playlist = Playlist(
     id = id,
     name = name,
     trackCount = trackCount,
     createdAtEpochSec = createdAtEpochSec,
     updatedAtEpochSec = updatedAtEpochSec,
+    totalDurationMs = totalDurationMs,
+    artworkUris = artworkUris,
 )
 
 public fun WatchedFolderEntity.toDomain(trackCount: Int = 0): AudioFolder = AudioFolder(
