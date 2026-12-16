@@ -43,6 +43,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -63,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -379,6 +381,7 @@ private fun PlayerTransportControls(
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
                 contentDescription = "Предыдущий трек",
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(34.dp),
             )
         }
@@ -402,6 +405,7 @@ private fun PlayerTransportControls(
             Icon(
                 imageVector = Icons.Rounded.SkipNext,
                 contentDescription = "Следующий трек",
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(34.dp),
             )
         }
@@ -511,13 +515,8 @@ public fun MiniPlayerBar(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val defaultTint = MaterialTheme.colorScheme.surfaceContainerHigh
-    var artworkTint by remember(track.id) { mutableStateOf(defaultTint) }
-
-    LaunchedEffect(track.albumArtUri) {
-        if (track.albumArtUri.isNullOrBlank()) {
-            artworkTint = defaultTint
-        }
-    }
+    var extractedArtworkColor by remember(track.id) { mutableStateOf<Color?>(null) }
+    val effectiveGlassTint = extractedArtworkColor?.let { lerp(defaultTint, it, 0.30f) } ?: defaultTint
 
     val shape = if (isGlass) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp)
     val outerModifier = if (isGlass) {
@@ -548,7 +547,7 @@ public fun MiniPlayerBar(
                 onClick = onExpandPlayer,
             ),
         shape = shape,
-        tintColor = if (isGlass) artworkTint else MaterialTheme.colorScheme.surfaceContainerHigh,
+        tintColor = if (isGlass) effectiveGlassTint else MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -580,7 +579,7 @@ public fun MiniPlayerBar(
                             modifier = Modifier.fillMaxSize(),
                             onSuccess = { success ->
                                 scope.launch {
-                                    artworkTint = extractPaletteColor(
+                                    extractedArtworkColor = extractPaletteColor(
                                         bitmap = success.result.image.toBitmap(),
                                         fallback = defaultTint,
                                     )
@@ -611,12 +610,14 @@ public fun MiniPlayerBar(
                     Icon(
                         imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playbackState.isPlaying) "Пауза" else "Воспроизвести",
+                        tint = LocalContentColor.current,
                     )
                 }
                 IconButton(onClick = onSkipNext) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Следующий трек",
+                        tint = LocalContentColor.current,
                     )
                 }
             }

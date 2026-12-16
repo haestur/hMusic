@@ -26,19 +26,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,7 +67,6 @@ import com.haudio.core.model.Artist
 import com.haudio.core.model.AudioTrack
 import com.haudio.core.model.LibraryScanState
 import com.haudio.core.model.Playlist
-import com.haudio.core.model.TrackSortOrder
 import java.util.Locale
 
 @Composable
@@ -119,107 +111,25 @@ public fun LibraryScreen(
     modifier: Modifier = Modifier,
     topContentPadding: PaddingValues = PaddingValues(),
 ) {
-    var sortMenuExpanded by remember { mutableStateOf(false) }
     var trackForPlaylistDialog by remember { mutableStateOf<AudioTrack?>(null) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .padding(top = topContentPadding.calculateTopPadding()),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = { onIntent(LibraryUiIntent.UpdateSearchQuery(it)) },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                placeholder = { Text("Поиск по трекам, альбомам, исполнителям") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Поиск",
-                    )
-                },
-                trailingIcon = {
-                    if (state.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onIntent(LibraryUiIntent.UpdateSearchQuery("")) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Clear,
-                                contentDescription = "Очистить поиск",
-                            )
-                        }
-                    }
-                },
-                shape = MaterialTheme.shapes.large,
-            )
-
-            Box {
-                IconButton(onClick = { sortMenuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Sort,
-                        contentDescription = "Сортировка",
-                    )
-                }
-                DropdownMenu(
-                    expanded = sortMenuExpanded,
-                    onDismissRequest = { sortMenuExpanded = false },
-                ) {
-                    TrackSortOrder.entries.forEach { order ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = sortOrderLabel(order),
-                                    color = if (order == state.sortOrder) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                            },
-                            onClick = {
-                                onIntent(LibraryUiIntent.UpdateSortOrder(order))
-                                sortMenuExpanded = false
-                            },
-                        )
-                    }
-                }
-            }
-
-            IconButton(
-                onClick = { onIntent(LibraryUiIntent.TriggerScan) },
-                enabled = state.scanState !is LibraryScanState.Scanning,
-            ) {
-                if (state.scanState is LibraryScanState.Scanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Пересканировать библиотеку",
-                    )
-                }
-            }
-        }
-
         if (state.scanState is LibraryScanState.Scanning) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             )
             Text(
                 text = "Сканирование: найдено ${state.scanState.processedCount}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             )
         }
 
@@ -232,11 +142,15 @@ public fun LibraryScreen(
 
         PrimaryTabRow(
             selectedTabIndex = state.subTab.ordinal,
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.primary,
         ) {
             LibrarySubTab.entries.forEach { tab ->
                 Tab(
                     selected = state.subTab == tab,
                     onClick = { onIntent(LibraryUiIntent.SelectSubTab(tab)) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     text = {
                         Text(
                             text = when (tab) {
@@ -252,7 +166,7 @@ public fun LibraryScreen(
             }
         }
 
-        val listBottomPadding = topContentPadding.calculateBottomPadding() + 120.dp
+        val listBottomPadding = topContentPadding.calculateBottomPadding() + 16.dp
 
         when (state.subTab) {
             LibrarySubTab.TRACKS -> {
@@ -263,6 +177,7 @@ public fun LibraryScreen(
                         } else {
                             "В библиотеке пока нет треков. Нажмите обновление или добавьте папку во вкладке «Папки»."
                         },
+                        bottomPadding = listBottomPadding,
                     )
                 } else {
                     LazyColumn(
@@ -287,7 +202,10 @@ public fun LibraryScreen(
 
             LibrarySubTab.ALBUMS -> {
                 if (state.albums.isEmpty()) {
-                    EmptyLibraryState(message = "Альбомы не найдены")
+                    EmptyLibraryState(
+                        message = "Альбомы не найдены",
+                        bottomPadding = listBottomPadding,
+                    )
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -308,7 +226,10 @@ public fun LibraryScreen(
 
             LibrarySubTab.ARTISTS -> {
                 if (state.artists.isEmpty()) {
-                    EmptyLibraryState(message = "Исполнители не найдены")
+                    EmptyLibraryState(
+                        message = "Исполнители не найдены",
+                        bottomPadding = listBottomPadding,
+                    )
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -451,6 +372,7 @@ public fun TrackListItem(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     contentDescription = "Добавить в плейлист",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -505,7 +427,7 @@ public fun FormatBadge(
 }
 
 @Composable
-private fun AlbumListItem(
+internal fun AlbumListItem(
     album: Album,
     onClick: () -> Unit,
 ) {
@@ -565,7 +487,7 @@ private fun AlbumListItem(
 }
 
 @Composable
-private fun ArtistListItem(
+internal fun ArtistListItem(
     artist: Artist,
     onClick: () -> Unit,
 ) {
@@ -610,11 +532,13 @@ private fun ArtistListItem(
 @Composable
 private fun EmptyLibraryState(
     message: String,
+    bottomPadding: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
             .fillMaxSize()
+            .padding(bottom = bottomPadding)
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -668,6 +592,7 @@ internal fun AddToPlaylistDialog(
                             Text(
                                 text = playlist.name,
                                 style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = "${playlist.trackCount}",
@@ -706,13 +631,6 @@ internal fun AddToPlaylistDialog(
             }
         },
     )
-}
-
-private fun sortOrderLabel(order: TrackSortOrder): String = when (order) {
-    TrackSortOrder.TITLE -> "По названию"
-    TrackSortOrder.ARTIST -> "По исполнителю"
-    TrackSortOrder.ALBUM -> "По альбому"
-    TrackSortOrder.DATE_ADDED -> "Сначала новые"
 }
 
 public fun formatBadgeText(track: AudioTrack): String {

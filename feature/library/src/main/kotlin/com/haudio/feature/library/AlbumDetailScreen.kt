@@ -73,6 +73,7 @@ public fun AlbumDetailScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             HAudioTopBar(
                 title = state.album?.title ?: "Альбом",

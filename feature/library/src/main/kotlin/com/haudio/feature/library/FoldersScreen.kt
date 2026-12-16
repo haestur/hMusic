@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -107,14 +108,19 @@ public fun FoldersScreen(
     topContentPadding: PaddingValues = PaddingValues(),
 ) {
     var expandedFolderId by remember { mutableStateOf<String?>(null) }
-    val bottomPadding = topContentPadding.calculateBottomPadding() + 120.dp
+    val bottomOverlayPadding = topContentPadding.calculateBottomPadding()
+    val listBottomPadding = bottomOverlayPadding + 88.dp
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         if (folders.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = topContentPadding.calculateTopPadding(), bottom = bottomPadding)
+                    .padding(top = topContentPadding.calculateTopPadding(), bottom = listBottomPadding)
                     .padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -141,7 +147,7 @@ public fun FoldersScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = topContentPadding.calculateTopPadding() + 12.dp,
-                    bottom = bottomPadding,
+                    bottom = listBottomPadding,
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -175,7 +181,7 @@ public fun FoldersScreen(
             onClick = onAddFolderClick,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = topContentPadding.calculateBottomPadding() + 108.dp),
+                .padding(end = 16.dp, bottom = bottomOverlayPadding + 16.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.CreateNewFolder,
@@ -262,6 +268,7 @@ private fun FolderCardItem(
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Убрать папку",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

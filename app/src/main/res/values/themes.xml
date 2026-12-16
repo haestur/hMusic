@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.HAudio" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.HAudio" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

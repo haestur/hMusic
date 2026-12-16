@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,6 +52,7 @@ import kotlinx.collections.immutable.ImmutableList
 public fun PlaylistDetailRoute(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    bottomOverlayPadding: Dp = 0.dp,
     viewModel: PlaylistDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -58,6 +60,7 @@ public fun PlaylistDetailRoute(
         state = state,
         onIntent = viewModel::onIntent,
         onBackClick = onBackClick,
+        bottomOverlayPadding = bottomOverlayPadding,
         modifier = modifier,
     )
 }
@@ -68,11 +71,13 @@ public fun PlaylistDetailScreen(
     onIntent: (PlaylistDetailUiIntent) -> Unit,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    bottomOverlayPadding: Dp = 0.dp,
 ) {
     var showAddTracksDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             HAudioTopBar(
                 title = state.playlist?.name ?: "Плейлист",
@@ -89,7 +94,7 @@ public fun PlaylistDetailScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAddTracksDialog = true },
-                modifier = Modifier.padding(bottom = 84.dp),
+                modifier = Modifier.padding(bottom = bottomOverlayPadding),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,

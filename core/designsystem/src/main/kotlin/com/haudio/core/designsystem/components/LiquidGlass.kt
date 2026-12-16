@@ -12,9 +12,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -56,7 +58,7 @@ public fun Modifier.liquidGlass(
 
     val effectiveTint = tintColor ?: surfaceContainer
     val backdropModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null) {
-        val alpha = if (isDark) 0.28f else 0.45f
+        val alpha = if (isDark) 0.65f else 0.45f
         Modifier.hazeEffect(
             state = hazeState,
             style = HazeStyle(
@@ -70,8 +72,8 @@ public fun Modifier.liquidGlass(
         Modifier.background(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    effectiveTint.copy(alpha = 0.88f),
-                    surfaceColor.copy(alpha = 0.84f),
+                    effectiveTint.copy(alpha = 0.90f),
+                    surfaceColor.copy(alpha = 0.85f),
                 ),
             ),
         )
@@ -79,13 +81,13 @@ public fun Modifier.liquidGlass(
 
     val innerGlowBrush = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = if (isDark) 0.08f else 0.22f),
+            Color.White.copy(alpha = if (isDark) 0.08f else 0.24f),
             Color.Transparent,
         ),
     )
 
     val rimBrush = Brush.linearGradient(
-        0.0f to Color.White.copy(alpha = if (isDark) 0.28f else 0.55f),
+        0.0f to Color.White.copy(alpha = if (isDark) 0.22f else 0.55f),
         0.5f to Color.White.copy(alpha = 0.04f),
         1.0f to Color.White.copy(alpha = if (isDark) 0.12f else 0.18f),
     )
@@ -107,20 +109,24 @@ public fun HAudioGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val visualStyle = LocalVisualStyle.current
+    val contentColor = MaterialTheme.colorScheme.onSurface
     if (visualStyle == VisualStyle.LIQUID_GLASS) {
-        Box(
-            modifier = modifier.liquidGlass(
-                shape = shape,
-                tintColor = tintColor,
-                blurRadius = blurRadius,
-            ),
-            content = content,
-        )
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Box(
+                modifier = modifier.liquidGlass(
+                    shape = shape,
+                    tintColor = tintColor,
+                    blurRadius = blurRadius,
+                ),
+                content = content,
+            )
+        }
     } else {
         Surface(
             modifier = modifier,
             shape = shape,
             color = tintColor ?: MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = contentColor,
             tonalElevation = tonalElevation,
             border = BorderStroke(
                 width = 0.5.dp,

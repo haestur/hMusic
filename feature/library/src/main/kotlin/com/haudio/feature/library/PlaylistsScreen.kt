@@ -90,14 +90,19 @@ public fun PlaylistsScreen(
         UserPreferences.MIN_PLAYLIST_COLUMNS,
         UserPreferences.MAX_PLAYLIST_COLUMNS,
     )
-    val bottomPadding = topContentPadding.calculateBottomPadding() + 120.dp
+    val bottomOverlayPadding = topContentPadding.calculateBottomPadding()
+    val listBottomPadding = bottomOverlayPadding + 88.dp
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         if (playlists.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = topContentPadding.calculateTopPadding(), bottom = bottomPadding)
+                    .padding(top = topContentPadding.calculateTopPadding(), bottom = listBottomPadding)
                     .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -115,7 +120,7 @@ public fun PlaylistsScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = topContentPadding.calculateTopPadding() + 12.dp,
-                    bottom = bottomPadding,
+                    bottom = listBottomPadding,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -138,7 +143,7 @@ public fun PlaylistsScreen(
             onClick = { showCreateDialog = true },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = topContentPadding.calculateBottomPadding() + 108.dp),
+                .padding(end = 16.dp, bottom = bottomOverlayPadding + 16.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
@@ -385,6 +390,7 @@ private fun PlaylistTileMenu(
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "Действия с плейлистом",
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(18.dp),
             )
         }

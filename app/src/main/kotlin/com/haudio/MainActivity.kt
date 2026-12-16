@@ -2,15 +2,18 @@ package com.haudio
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,24 +28,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -58,13 +77,18 @@ import com.haudio.core.designsystem.components.HAudioNavigationBar
 import com.haudio.core.designsystem.components.HAudioTopBar
 import com.haudio.core.designsystem.components.LocalHazeState
 import com.haudio.core.designsystem.theme.HAudioTheme
+import com.haudio.core.designsystem.theme.LocalIsDarkTheme
+import com.haudio.core.model.TrackSortOrder
 import com.haudio.feature.library.AlbumDetailRoute
 import com.haudio.feature.library.AlbumDetailViewModel
 import com.haudio.feature.library.FoldersRoute
 import com.haudio.feature.library.LibraryRoute
+import com.haudio.feature.library.LibraryUiIntent
+import com.haudio.feature.library.LibraryViewModel
 import com.haudio.feature.library.PlaylistDetailRoute
 import com.haudio.feature.library.PlaylistDetailViewModel
 import com.haudio.feature.library.PlaylistsRoute
+import com.haudio.feature.library.SearchRoute
 import com.haudio.feature.player.MiniPlayerBar
 import com.haudio.feature.player.PlayerRoute
 import com.haudio.feature.player.PlayerUiIntent
@@ -78,6 +102,7 @@ import dev.chrisbanes.haze.hazeSource
 private object AppRoutes {
     const val ALBUM_DETAIL = "album_detail/{${AlbumDetailViewModel.ARG_ALBUM_ID}}"
     const val PLAYLIST_DETAIL = "playlist_detail/{${PlaylistDetailViewModel.ARG_PLAYLIST_ID}}"
+    const val SEARCH = "search"
     const val SETTINGS = "settings"
     const val PLAYER = "player"
 
@@ -107,6 +132,37 @@ class MainActivity : ComponentActivity() {
                 accentPalette = preferences.accentPalette,
                 visualStyle = preferences.visualStyle,
             ) {
+                val isDarkTheme = LocalIsDarkTheme.current
+                val view = LocalView.current
+
+                DisposableEffect(isDarkTheme, view) {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isDarkTheme) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(
+                                AndroidColor.TRANSPARENT,
+                                AndroidColor.TRANSPARENT,
+                            )
+                        },
+                        navigationBarStyle = if (isDarkTheme) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(
+                                AndroidColor.TRANSPARENT,
+                                AndroidColor.TRANSPARENT,
+                            )
+                        },
+                    )
+                    if (!view.isInEditMode) {
+                        WindowCompat.getInsetsController(window, view).apply {
+                            isAppearanceLightStatusBars = !isDarkTheme
+                            isAppearanceLightNavigationBars = !isDarkTheme
+                        }
+                    }
+                    onDispose {}
+                }
+
                 HAudioAppRoot()
             }
         }
@@ -136,6 +192,7 @@ fun HAudioAppRoot(
     val currentRoute = currentDestination?.route
     val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
     val hazeState = remember { HazeState() }
+    val density = LocalDensity.current
 
     val isTopLevelRoute = MainTab.entries.any { it.route == currentRoute }
     val showBottomNavigation = isTopLevelRoute
@@ -146,178 +203,311 @@ fun HAudioAppRoot(
     val currentTab = MainTab.entries.firstOrNull { it.route == currentRoute } ?: MainTab.LIBRARY
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+    val measuredBottomDp = with(density) { bottomOverlayHeightPx.toDp() }
+    val effectiveBottomPadding = if (showMiniPlayer || showBottomNavigation) {
+        if (bottomOverlayHeightPx > 0) measuredBottomDp else navBottomPadding
+    } else {
+        0.dp
+    }
+
     val topLevelContentPadding = PaddingValues(
         top = statusTopPadding + 64.dp,
-        bottom = navBottomPadding,
+        bottom = effectiveBottomPadding,
     )
 
     CompositionLocalProvider(LocalHazeState provides hazeState) {
-        Box(modifier = modifier.fillMaxSize()) {
-            NavHost(
-                navController = navController,
-                startDestination = MainTab.LIBRARY.route,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .hazeSource(state = hazeState),
-            ) {
-                composable(route = MainTab.LIBRARY.route) {
-                    LibraryRoute(
-                        onAlbumClick = { albumId ->
-                            navController.navigate(AppRoutes.albumDetail(albumId))
-                        },
-                        topContentPadding = topLevelContentPadding,
-                    )
-                }
-
-                composable(route = MainTab.FOLDERS.route) {
-                    FoldersRoute(
-                        topContentPadding = topLevelContentPadding,
-                    )
-                }
-
-                composable(route = MainTab.PLAYLISTS.route) {
-                    PlaylistsRoute(
-                        onPlaylistClick = { playlistId ->
-                            navController.navigate(AppRoutes.playlistDetail(playlistId))
-                        },
-                        topContentPadding = topLevelContentPadding,
-                    )
-                }
-
-                composable(route = MainTab.SOURCES.route) {
-                    SourcesPlaceholderScreen(
-                        topContentPadding = topLevelContentPadding,
-                    )
-                }
-
-                composable(
-                    route = AppRoutes.ALBUM_DETAIL,
-                    arguments = listOf(
-                        navArgument(AlbumDetailViewModel.ARG_ALBUM_ID) {
-                            type = NavType.StringType
-                        },
-                    ),
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                NavHost(
+                    navController = navController,
+                    startDestination = MainTab.LIBRARY.route,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState),
                 ) {
-                    AlbumDetailRoute(
-                        onBackClick = { navController.popBackStack() },
-                    )
-                }
+                    composable(route = MainTab.LIBRARY.route) {
+                        LibraryRoute(
+                            onAlbumClick = { albumId ->
+                                navController.navigate(AppRoutes.albumDetail(albumId))
+                            },
+                            topContentPadding = topLevelContentPadding,
+                        )
+                    }
 
-                composable(
-                    route = AppRoutes.PLAYLIST_DETAIL,
-                    arguments = listOf(
-                        navArgument(PlaylistDetailViewModel.ARG_PLAYLIST_ID) {
-                            type = NavType.LongType
-                        },
-                    ),
-                ) {
-                    PlaylistDetailRoute(
-                        onBackClick = { navController.popBackStack() },
-                    )
-                }
+                    composable(route = MainTab.FOLDERS.route) {
+                        FoldersRoute(
+                            topContentPadding = topLevelContentPadding,
+                        )
+                    }
 
-                composable(route = AppRoutes.SETTINGS) {
-                    SettingsRoute(
-                        appVersionName = BuildConfig.VERSION_NAME,
-                        appVersionCode = BuildConfig.VERSION_CODE,
-                        onBackClick = { navController.popBackStack() },
-                        onManageFoldersClick = {
-                            navController.navigate(MainTab.FOLDERS.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                    composable(route = MainTab.PLAYLISTS.route) {
+                        PlaylistsRoute(
+                            onPlaylistClick = { playlistId ->
+                                navController.navigate(AppRoutes.playlistDetail(playlistId))
+                            },
+                            topContentPadding = topLevelContentPadding,
+                        )
+                    }
+
+                    composable(route = MainTab.SOURCES.route) {
+                        SourcesPlaceholderScreen(
+                            topContentPadding = topLevelContentPadding,
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.ALBUM_DETAIL,
+                        arguments = listOf(
+                            navArgument(AlbumDetailViewModel.ARG_ALBUM_ID) {
+                                type = NavType.StringType
+                            },
+                        ),
+                    ) {
+                        AlbumDetailRoute(
+                            onBackClick = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.PLAYLIST_DETAIL,
+                        arguments = listOf(
+                            navArgument(PlaylistDetailViewModel.ARG_PLAYLIST_ID) {
+                                type = NavType.LongType
+                            },
+                        ),
+                    ) {
+                        PlaylistDetailRoute(
+                            onBackClick = { navController.popBackStack() },
+                            bottomOverlayPadding = effectiveBottomPadding,
+                        )
+                    }
+
+                    composable(route = AppRoutes.SEARCH) {
+                        SearchRoute(
+                            onBackClick = { navController.popBackStack() },
+                            onAlbumClick = { albumId ->
+                                navController.navigate(AppRoutes.albumDetail(albumId))
+                            },
+                        )
+                    }
+
+                    composable(route = AppRoutes.SETTINGS) {
+                        SettingsRoute(
+                            appVersionName = BuildConfig.VERSION_NAME,
+                            appVersionCode = BuildConfig.VERSION_CODE,
+                            onBackClick = { navController.popBackStack() },
+                            onManageFoldersClick = {
+                                navController.navigate(MainTab.FOLDERS.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.PLAYER,
+                        enterTransition = { slideInVertically { it } },
+                        exitTransition = { slideOutVertically { it } },
+                        popEnterTransition = { slideInVertically { it } },
+                        popExitTransition = { slideOutVertically { it } },
+                    ) {
+                        PlayerRoute(
+                            onCollapseClick = { navController.popBackStack() },
+                        )
+                    }
+                }
+
+                if (isTopLevelRoute) {
+                    val activeEntry = navBackStackEntry
+                    HAudioTopBar(
+                        title = stringResource(currentTab.labelResId()),
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        actions = {
+                            if (currentTab == MainTab.LIBRARY && activeEntry != null) {
+                                val libraryViewModel: LibraryViewModel = hiltViewModel(activeEntry)
+                                val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+                                LibraryOverflowMenu(
+                                    currentSortOrder = libraryState.sortOrder,
+                                    onRescanClick = {
+                                        libraryViewModel.onIntent(LibraryUiIntent.TriggerScan)
+                                    },
+                                    onSelectSortOrder = { order ->
+                                        libraryViewModel.onIntent(LibraryUiIntent.UpdateSortOrder(order))
+                                    },
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    navController.navigate(AppRoutes.SEARCH) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Поиск",
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    navController.navigate(AppRoutes.SETTINGS) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Настройки",
+                                )
                             }
                         },
                     )
                 }
 
-                composable(
-                    route = AppRoutes.PLAYER,
-                    enterTransition = { slideInVertically { it } },
-                    exitTransition = { slideOutVertically { it } },
-                    popEnterTransition = { slideInVertically { it } },
-                    popExitTransition = { slideOutVertically { it } },
-                ) {
-                    PlayerRoute(
-                        onCollapseClick = { navController.popBackStack() },
-                    )
-                }
-            }
-
-            if (isTopLevelRoute) {
-                HAudioTopBar(
-                    title = stringResource(currentTab.labelResId()),
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    actions = {
-                        IconButton(
-                            onClick = { navController.navigate(AppRoutes.SETTINGS) },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Настройки",
+                if (showMiniPlayer || showBottomNavigation) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .onSizeChanged { bottomOverlayHeightPx = it.height },
+                    ) {
+                        if (showMiniPlayer) {
+                            val miniModifier = if (showBottomNavigation) {
+                                Modifier
+                            } else {
+                                Modifier.navigationBarsPadding()
+                            }
+                            MiniPlayerBar(
+                                playbackState = playerState.playbackState,
+                                onTogglePlayPause = {
+                                    playerViewModel.onIntent(PlayerUiIntent.TogglePlayPause)
+                                },
+                                onSkipNext = {
+                                    playerViewModel.onIntent(PlayerUiIntent.SkipNext)
+                                },
+                                onExpandPlayer = {
+                                    navController.navigate(AppRoutes.PLAYER) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                modifier = miniModifier,
                             )
                         }
-                    },
-                )
-            }
 
-            if (showMiniPlayer || showBottomNavigation) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth(),
-                ) {
-                    if (showMiniPlayer) {
-                        val miniModifier = if (showBottomNavigation) {
-                            Modifier
-                        } else {
-                            Modifier.navigationBarsPadding()
-                        }
-                        MiniPlayerBar(
-                            playbackState = playerState.playbackState,
-                            onTogglePlayPause = {
-                                playerViewModel.onIntent(PlayerUiIntent.TogglePlayPause)
-                            },
-                            onSkipNext = {
-                                playerViewModel.onIntent(PlayerUiIntent.SkipNext)
-                            },
-                            onExpandPlayer = {
-                                navController.navigate(AppRoutes.PLAYER) {
-                                    launchSingleTop = true
-                                }
-                            },
-                            modifier = miniModifier,
-                        )
-                    }
-
-                    if (showBottomNavigation) {
-                        HAudioNavigationBar(
-                            items = MainTab.entries.map { tab ->
-                                val label = stringResource(tab.labelResId())
-                                val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                                HAudioNavItem(
-                                    label = label,
-                                    icon = tab.icon(),
-                                    selected = selected,
-                                    onClick = {
-                                        navController.navigate(tab.route) {
-                                            popUpTo(navController.graph.findStartDestination().id) {
-                                                saveState = true
+                        if (showBottomNavigation) {
+                            HAudioNavigationBar(
+                                items = MainTab.entries.map { tab ->
+                                    val label = stringResource(tab.labelResId())
+                                    val selected = currentDestination?.hierarchy?.any {
+                                        it.route == tab.route
+                                    } == true
+                                    HAudioNavItem(
+                                        label = label,
+                                        icon = tab.icon(),
+                                        selected = selected,
+                                        onClick = {
+                                            navController.navigate(tab.route) {
+                                                popUpTo(navController.graph.findStartDestination().id) {
+                                                    saveState = true
+                                                }
+                                                launchSingleTop = true
+                                                restoreState = true
                                             }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
-                                )
-                            },
-                        )
+                                        },
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LibraryOverflowMenu(
+    currentSortOrder: TrackSortOrder,
+    onRescanClick: () -> Unit,
+    onSelectSortOrder: (TrackSortOrder) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Действия библиотеки",
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("Пересканировать библиотеку") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onRescanClick()
+                },
+            )
+            HorizontalDivider()
+            TrackSortOrder.entries.forEach { order ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = sortOrderTitle(order),
+                            color = if (order == currentSortOrder) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    },
+                    trailingIcon = if (order == currentSortOrder) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectSortOrder(order)
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun sortOrderTitle(order: TrackSortOrder): String = when (order) {
+    TrackSortOrder.TITLE -> "Сортировка: по названию"
+    TrackSortOrder.ARTIST -> "Сортировка: по исполнителю"
+    TrackSortOrder.ALBUM -> "Сортировка: по альбому"
+    TrackSortOrder.DATE_ADDED -> "Сортировка: сначала новые"
 }
 
 @Composable
@@ -328,6 +518,7 @@ private fun SourcesPlaceholderScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .padding(topContentPadding)
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
