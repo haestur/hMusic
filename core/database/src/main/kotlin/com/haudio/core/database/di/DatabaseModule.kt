@@ -3,6 +3,8 @@ package com.haudio.core.database.di
 import android.content.Context
 import androidx.room.Room
 import com.haudio.core.database.HAudioDatabase
+import com.haudio.core.database.dao.FolderDao
+import com.haudio.core.database.dao.PlaylistDao
 import com.haudio.core.database.dao.TrackDao
 import dagger.Module
 import dagger.Provides
@@ -27,4 +29,10 @@ public object DatabaseModule {
 
     @Provides
     public fun provideTrackDao(database: HAudioDatabase): TrackDao = database.trackDao()
+
+    @Provides
+    public fun providePlaylistDao(database: HAudioDatabase): PlaylistDao = database.playlistDao()
+
+    @Provides
+    public fun provideFolderDao(database: HAudioDatabase): FolderDao = database.folderDao()
 }

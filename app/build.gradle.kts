@@ -7,6 +7,15 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+val ciVersionCode = providers.gradleProperty("haudio.versionCode")
+    .orNull
+    ?.toIntOrNull()
+    ?: 1
+val ciVersionName = providers.gradleProperty("haudio.versionName")
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: "0.1.0"
+
 android {
     namespace = "com.haudio"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -15,15 +24,16 @@ android {
         applicationId = "com.haudio"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = ciVersionCode
+        versionName = ciVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -91,6 +101,7 @@ dependencies {
     implementation(libs.bundles.lifecycle)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.session)
+    implementation(libs.coil.compose)
     implementation(libs.kotlinx.collections.immutable)
     implementation(libs.kotlinx.serialization.json)
 

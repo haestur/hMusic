@@ -11,5 +11,5 @@ public class TagRepository @Inject constructor(
     public fun backendInfo(): String = nativeTagBridge.nativeGetBackendInfo()
 
     public fun canEditTrack(track: AudioTrack): Boolean =
-        nativeTagBridge.nativeHasTagSupport(track.sourceUri)
+        nativeTagBridge.nativeHasTagSupport(track.filePath.ifBlank { track.uri })
 }

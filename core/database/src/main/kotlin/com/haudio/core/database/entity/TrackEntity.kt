@@ -2,31 +2,58 @@ package com.haudio.core.database.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "tracks")
+@Entity(
+    tableName = "tracks",
+    indices = [
+        Index(value = ["title"]),
+        Index(value = ["artist"]),
+        Index(value = ["album"]),
+        Index(value = ["source_id"]),
+    ],
+)
 public data class TrackEntity(
     @PrimaryKey
     @ColumnInfo(name = "id")
     public val id: String,
+    @ColumnInfo(name = "uri")
+    public val uri: String,
+    @ColumnInfo(name = "file_path")
+    public val filePath: String,
     @ColumnInfo(name = "title")
     public val title: String,
     @ColumnInfo(name = "artist")
     public val artist: String,
     @ColumnInfo(name = "album")
     public val album: String,
+    @ColumnInfo(name = "album_artist")
+    public val albumArtist: String,
     @ColumnInfo(name = "duration_ms")
     public val durationMs: Long,
+    @ColumnInfo(name = "track_number")
+    public val trackNumber: Int,
+    @ColumnInfo(name = "disc_number")
+    public val discNumber: Int,
+    @ColumnInfo(name = "year")
+    public val year: Int,
+    @ColumnInfo(name = "genre")
+    public val genre: String,
+    @ColumnInfo(name = "bitrate_kbps")
+    public val bitrateKbps: Int,
     @ColumnInfo(name = "sample_rate_hz")
     public val sampleRateHz: Int,
     @ColumnInfo(name = "bit_depth")
     public val bitDepth: Int,
-    @ColumnInfo(name = "channels")
-    public val channels: Int,
-    @ColumnInfo(name = "codec")
-    public val codec: String,
-    @ColumnInfo(name = "source_uri")
-    public val sourceUri: String,
+    @ColumnInfo(name = "format")
+    public val format: String,
+    @ColumnInfo(name = "size_bytes")
+    public val sizeBytes: Long,
+    @ColumnInfo(name = "date_added_epoch_sec")
+    public val dateAddedEpochSec: Long,
+    @ColumnInfo(name = "album_art_uri")
+    public val albumArtUri: String?,
     @ColumnInfo(name = "source_id")
     public val sourceId: String,
 )
