@@ -2,6 +2,7 @@ package com.haudio.playback
 
 import android.net.Uri
 import android.os.SystemClock
+import android.text.TextUtils
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -54,11 +55,14 @@ class HAudioMediaLibraryCallbackTest {
     @BeforeEach
     fun setUp() {
         mockkStatic(SystemClock::class)
+        mockkStatic(TextUtils::class)
         every { SystemClock.elapsedRealtime() } returns 1_000L
+        every { TextUtils.isEmpty(any()) } answers { firstArg<CharSequence?>().isNullOrEmpty() }
     }
 
     @AfterEach
     fun tearDown() {
+        unmockkStatic(TextUtils::class)
         unmockkStatic(SystemClock::class)
     }
 
