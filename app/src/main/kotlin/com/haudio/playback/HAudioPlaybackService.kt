@@ -8,6 +8,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import com.haudio.core.database.dao.PlaylistDao
+import com.haudio.core.database.dao.TrackDao
 import com.haudio.core.source.api.UserPreferencesRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,12 @@ class HAudioPlaybackService : MediaLibraryService() {
 
     @Inject
     lateinit var preferencesRepository: UserPreferencesRepository
+
+    @Inject
+    lateinit var trackDao: TrackDao
+
+    @Inject
+    lateinit var playlistDao: PlaylistDao
 
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -42,10 +50,18 @@ class HAudioPlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        val libraryCallback = HAudioMediaLibraryCallback(
+            trackDao = trackDao,
+            playlistDao = playlistDao,
+            preferencesRepository = preferencesRepository,
+            scope = serviceScope,
+            ioDispatcher = Dispatchers.IO,
+        )
+
         mediaLibrarySession = MediaLibrarySession.Builder(
             this,
             player,
-            object : MediaLibrarySession.Callback {},
+            libraryCallback,
         ).build()
 
         serviceScope.launch {

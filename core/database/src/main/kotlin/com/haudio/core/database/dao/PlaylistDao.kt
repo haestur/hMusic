@@ -86,6 +86,52 @@ public interface PlaylistDao {
     )
     public fun observeTracksForPlaylist(playlistId: Long): Flow<List<TrackEntity>>
 
+    @Query(
+        """
+        SELECT
+            p.id AS id,
+            p.name AS name,
+            p.created_at_epoch_sec AS createdAtEpochSec,
+            p.updated_at_epoch_sec AS updatedAtEpochSec,
+            COUNT(ref.track_id) AS trackCount,
+            COALESCE(SUM(t.duration_ms), 0) AS totalDurationMs
+        FROM playlists p
+        LEFT JOIN playlist_track_cross_ref ref ON p.id = ref.playlist_id
+        LEFT JOIN tracks t ON ref.track_id = t.id
+        GROUP BY p.id
+        ORDER BY p.updated_at_epoch_sec DESC, p.name COLLATE NOCASE ASC
+        """,
+    )
+    public suspend fun getPlaylistsWithCountOnce(): List<PlaylistWithTrackCount>
+
+    @Query(
+        """
+        SELECT
+            p.id AS id,
+            p.name AS name,
+            p.created_at_epoch_sec AS createdAtEpochSec,
+            p.updated_at_epoch_sec AS updatedAtEpochSec,
+            COUNT(ref.track_id) AS trackCount,
+            COALESCE(SUM(t.duration_ms), 0) AS totalDurationMs
+        FROM playlists p
+        LEFT JOIN playlist_track_cross_ref ref ON p.id = ref.playlist_id
+        LEFT JOIN tracks t ON ref.track_id = t.id
+        WHERE p.id = :playlistId
+        GROUP BY p.id
+        """,
+    )
+    public suspend fun getPlaylistByIdOnce(playlistId: Long): PlaylistWithTrackCount?
+
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        INNER JOIN playlist_track_cross_ref ref ON t.id = ref.track_id
+        WHERE ref.playlist_id = :playlistId
+        ORDER BY ref.position ASC, ref.added_at_epoch_sec ASC
+        """,
+    )
+    public suspend fun getTracksForPlaylistOnce(playlistId: Long): List<TrackEntity>
+
     @Insert
     public suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 

@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -125,14 +126,18 @@ class SearchViewModelTest {
             val initial = awaitItem()
             assertEquals("", initial.query)
             assertTrue(initial.tracks.isEmpty())
+            runCurrent()
 
             viewModel.onIntent(SearchUiIntent.UpdateQuery("Miles"))
+            runCurrent()
+
             val typing = awaitItem()
             assertEquals("Miles", typing.query)
             assertTrue(typing.isSearching)
 
             // Before 200ms debounce expires, DAO query has not run yet.
             advanceTimeBy(100L)
+            runCurrent()
             verify(exactly = 0) { trackDao.observeTracks("Miles", any(), any()) }
 
             // After debounce expires, results arrive.
@@ -172,8 +177,10 @@ class SearchViewModelTest {
 
         viewModel.uiState.test {
             awaitItem()
+            runCurrent()
 
             viewModel.onIntent(SearchUiIntent.SelectFilter(SearchFilter.ALBUMS))
+            runCurrent()
             assertEquals(SearchFilter.ALBUMS, awaitItem().filter)
 
             viewModel.onIntent(SearchUiIntent.UpdateQuery("Miles"))

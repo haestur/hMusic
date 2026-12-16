@@ -48,6 +48,35 @@ public interface TrackDao {
     @Query("SELECT id FROM tracks WHERE source_id = :sourceId")
     public suspend fun getIdsBySource(sourceId: String): List<String>
 
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE duration_ms >= :minDurationMs
+        ORDER BY title COLLATE NOCASE ASC
+        """,
+    )
+    public suspend fun getAllTracksOnce(minDurationMs: Long = 0L): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
+    public suspend fun getTrackById(id: String): TrackEntity?
+
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE duration_ms >= :minDurationMs
+            AND (
+                title LIKE '%' || :query || '%'
+                OR artist LIKE '%' || :query || '%'
+                OR album LIKE '%' || :query || '%'
+            )
+        ORDER BY title COLLATE NOCASE ASC
+        """,
+    )
+    public suspend fun searchTracksOnce(
+        query: String,
+        minDurationMs: Long = 0L,
+    ): List<TrackEntity>
+
     @Upsert
     public suspend fun upsertAll(tracks: List<TrackEntity>)
 

@@ -91,7 +91,7 @@ public class SearchViewModel @Inject constructor(
 
     private val debouncedQueryFlow = queryFlow
         .map { it.trim() }
-        .debounce(SEARCH_DEBOUNCE_MS)
+        .debounce { query -> if (query.isBlank()) 0L else SEARCH_DEBOUNCE_MS }
         .distinctUntilChanged()
 
     private val minDurationFlow = userPreferencesRepository.preferences
