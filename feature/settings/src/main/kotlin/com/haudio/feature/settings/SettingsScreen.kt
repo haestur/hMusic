@@ -56,6 +56,7 @@ import com.haudio.core.model.AudioOutputMode
 import com.haudio.core.model.ReplayGainMode
 import com.haudio.core.model.ShortTrackFilter
 import com.haudio.core.model.ThemeMode
+import com.haudio.core.model.UserPreferences
 import com.haudio.core.model.VisualStyle
 
 @Composable
