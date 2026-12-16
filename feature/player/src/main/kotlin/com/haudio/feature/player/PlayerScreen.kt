@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -94,6 +95,7 @@ import java.util.Locale
 public fun PlayerRoute(
     onCollapseClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onEqualizerClick: () -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -101,6 +103,7 @@ public fun PlayerRoute(
         state = state,
         onIntent = viewModel::onIntent,
         onCollapseClick = onCollapseClick,
+        onEqualizerClick = onEqualizerClick,
         modifier = modifier,
     )
 }
@@ -112,6 +115,7 @@ public fun PlayerScreen(
     onIntent: (PlayerUiIntent) -> Unit,
     onCollapseClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onEqualizerClick: () -> Unit = {},
 ) {
     val playback = state.playbackState
     val track = playback.currentTrack
@@ -148,14 +152,15 @@ public fun PlayerScreen(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp),
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onCollapseClick) {
+            IconButton(
+                onClick = onCollapseClick,
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Свернуть плеер",
@@ -165,12 +170,21 @@ public fun PlayerScreen(
                 text = "Сейчас играет",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.Center),
             )
-            IconButton(onClick = { onIntent(PlayerUiIntent.SetQueueSheetVisible(true)) }) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                    contentDescription = "Очередь воспроизведения",
-                )
+            Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+                IconButton(onClick = onEqualizerClick) {
+                    Icon(
+                        imageVector = Icons.Rounded.Equalizer,
+                        contentDescription = "Эквалайзер и DSP",
+                    )
+                }
+                IconButton(onClick = { onIntent(PlayerUiIntent.SetQueueSheetVisible(true)) }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = "Очередь воспроизведения",
+                    )
+                }
             }
         }
 

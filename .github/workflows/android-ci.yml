@@ -49,7 +49,7 @@ jobs:
             "ndk;${{ env.NDK_VERSION }}" \
             "cmake;${{ env.CMAKE_VERSION }}"
 
-      - name: Cache Prebuilt Native Dependencies (FFmpeg / TagLib)
+      - name: Cache Prebuilt Native Dependencies (FFmpeg)
         id: cache-native
         uses: actions/cache@v6
         with:
@@ -60,57 +60,67 @@ jobs:
       - name: Build Native Dependencies (if cache miss)
         if: steps.cache-native.outputs.cache-hit != 'true'
         run: |
-          if [ -f "scripts/build_native_deps.sh" ]; then
-            chmod +x scripts/build_native_deps.sh
-            ./scripts/build_native_deps.sh
-          fi
+          chmod +x scripts/build_native_deps.sh
+          ./scripts/build_native_deps.sh
+
+      - name: Run C++ DSP Host Unit Tests
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Icore/audio-engine/src/main/cpp \
+            core/audio-engine/src/main/cpp/dsp/DspPipeline.cpp \
+            core/audio-engine/src/test/cpp/dsp_math_test.cpp \
+            -lm -o /tmp/haudio_dsp_tests
+          /tmp/haudio_dsp_tests
 
       - name: Resolve Release Metadata
         id: release-meta
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          RELEASE_TAG=""
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            RELEASE_TAG="${GITHUB_REF#refs/tags/}"
-          elif [ -n "${INPUT_RELEASE_TAG}" ]; then
-            RELEASE_TAG="${INPUT_RELEASE_TAG}"
-          fi
-
-          if [ -n "${RELEASE_TAG}" ]; then
-            VERSION_NAME="${RELEASE_TAG#v}"
-            echo "is_release=true" >> "$GITHUB_OUTPUT"
-            echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-            echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+            TAG="${GITHUB_REF#refs/tags/}"
+            echo "mode=versioned" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "version_name=${TAG#v}" >> "$GITHUB_OUTPUT"
+            echo "release_name=${TAG}" >> "$GITHUB_OUTPUT"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_RELEASE_TAG}" ]; then
+            TAG="${INPUT_RELEASE_TAG}"
+            echo "mode=versioned" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "version_name=${TAG#v}" >> "$GITHUB_OUTPUT"
+            echo "release_name=${TAG}" >> "$GITHUB_OUTPUT"
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            echo "mode=latest" >> "$GITHUB_OUTPUT"
+            echo "release_tag=latest" >> "$GITHUB_OUTPUT"
+            echo "version_name=0.1.0-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            echo "release_name=hAudio Latest Build" >> "$GITHUB_OUTPUT"
           else
-            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "mode=none" >> "$GITHUB_OUTPUT"
             echo "release_tag=" >> "$GITHUB_OUTPUT"
             echo "version_name=" >> "$GITHUB_OUTPUT"
+            echo "release_name=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run Detekt / Ktlint & Unit Tests
+      - name: Run Unit Tests & Lint
         run: ./gradlew testDebugUnitTest lintDebug
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug -Phaudio.versionCode=${{ github.run_number }}
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: haudio-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
-
       - name: Prepare Release APK
         id: prepare-release
-        if: steps.release-meta.outputs.is_release == 'true'
+        if: steps.release-meta.outputs.mode != 'none'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          MODE="${{ steps.release-meta.outputs.mode }}"
+          TAG="${{ steps.release-meta.outputs.release_tag }}"
           VERSION_NAME="${{ steps.release-meta.outputs.version_name }}"
+          mkdir -p build/release-apks
+
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
             ./gradlew assembleRelease \
@@ -121,22 +131,54 @@ jobs:
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
             rm -f app/release.keystore
-            echo "apk_path=app/build/outputs/apk/release/*.apk" >> "$GITHUB_OUTPUT"
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            SOURCE_APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+            if [ "$MODE" = "latest" ]; then
+              TARGET_NAME="hAudio-latest-release.apk"
+            else
+              TARGET_NAME="hAudio-${TAG}.apk"
+            fi
+            PRERELEASE="false"
           else
-            echo "Signing secrets are not configured; building Debug APK as prerelease."
             ./gradlew assembleDebug \
               -Phaudio.versionName="${VERSION_NAME}" \
               -Phaudio.versionCode=${{ github.run_number }}
-            echo "apk_path=app/build/outputs/apk/debug/*.apk" >> "$GITHUB_OUTPUT"
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            SOURCE_APK="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
+            if [ "$MODE" = "latest" ]; then
+              TARGET_NAME="hAudio-latest-debug.apk"
+            else
+              TARGET_NAME="hAudio-${TAG}.apk"
+            fi
+            PRERELEASE="true"
           fi
 
-      - name: Create GitHub Release
-        if: steps.release-meta.outputs.is_release == 'true'
+          cp "$SOURCE_APK" "build/release-apks/${TARGET_NAME}"
+          echo "apk_path=build/release-apks/${TARGET_NAME}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Update Latest Git Tag (on main push)
+        if: steps.release-meta.outputs.mode == 'latest'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest
+          git push -f origin latest
+
+      - name: Publish Latest Pre-Release APK
+        if: steps.release-meta.outputs.mode == 'latest'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          name: "hAudio Latest Build"
+          files: ${{ steps.prepare-release.outputs.apk_path }}
+          prerelease: true
+          make_latest: false
+
+      - name: Publish Versioned GitHub Release
+        if: steps.release-meta.outputs.mode == 'versioned'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release-meta.outputs.release_tag }}
+          name: ${{ steps.release-meta.outputs.release_name }}
           files: ${{ steps.prepare-release.outputs.apk_path }}
           prerelease: ${{ steps.prepare-release.outputs.prerelease == 'true' }}
           generate_release_notes: true

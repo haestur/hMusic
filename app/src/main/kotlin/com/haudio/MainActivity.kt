@@ -79,6 +79,7 @@ import com.haudio.core.designsystem.components.LocalHazeState
 import com.haudio.core.designsystem.theme.HAudioTheme
 import com.haudio.core.designsystem.theme.LocalIsDarkTheme
 import com.haudio.core.model.TrackSortOrder
+import com.haudio.feature.dsp.EqualizerRoute
 import com.haudio.feature.library.AlbumDetailRoute
 import com.haudio.feature.library.AlbumDetailViewModel
 import com.haudio.feature.library.FoldersRoute
@@ -105,6 +106,7 @@ private object AppRoutes {
     const val SEARCH = "search"
     const val SETTINGS = "settings"
     const val PLAYER = "player"
+    const val EQUALIZER = "equalizer"
 
     fun albumDetail(albumId: String): String = "album_detail/$albumId"
     fun playlistDetail(playlistId: Long): String = "playlist_detail/$playlistId"
@@ -198,6 +200,7 @@ fun HAudioAppRoot(
     val showBottomNavigation = isTopLevelRoute
     val showMiniPlayer = currentRoute != AppRoutes.PLAYER &&
         currentRoute != AppRoutes.SETTINGS &&
+        currentRoute != AppRoutes.EQUALIZER &&
         playerState.playbackState.currentTrack != null
 
     val currentTab = MainTab.entries.firstOrNull { it.route == currentRoute } ?: MainTab.LIBRARY
@@ -311,6 +314,17 @@ fun HAudioAppRoot(
                                     restoreState = true
                                 }
                             },
+                            onOpenEqualizerClick = {
+                                navController.navigate(AppRoutes.EQUALIZER) {
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
+
+                    composable(route = AppRoutes.EQUALIZER) {
+                        EqualizerRoute(
+                            onBackClick = { navController.popBackStack() },
                         )
                     }
 
@@ -323,6 +337,11 @@ fun HAudioAppRoot(
                     ) {
                         PlayerRoute(
                             onCollapseClick = { navController.popBackStack() },
+                            onEqualizerClick = {
+                                navController.navigate(AppRoutes.EQUALIZER) {
+                                    launchSingleTop = true
+                                }
+                            },
                         )
                     }
                 }

@@ -1,15 +1,15 @@
 package com.haudio.playback
 
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import com.haudio.core.audioengine.AudioEngineController
 import com.haudio.core.database.dao.PlaylistDao
 import com.haudio.core.database.dao.TrackDao
+import com.haudio.core.source.api.DspPreferencesRepository
 import com.haudio.core.source.api.UserPreferencesRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +28,12 @@ class HAudioPlaybackService : MediaLibraryService() {
     lateinit var preferencesRepository: UserPreferencesRepository
 
     @Inject
+    lateinit var dspPreferencesRepository: DspPreferencesRepository
+
+    @Inject
+    lateinit var audioEngineController: AudioEngineController
+
+    @Inject
     lateinit var trackDao: TrackDao
 
     @Inject
@@ -40,15 +46,14 @@ class HAudioPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
-
-        val player = ExoPlayer.Builder(this)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
+        val player = HAudioNativePlayer(
+            context = this,
+            audioEngineController = audioEngineController,
+            resolveMediaUri = { mediaId ->
+                trackDao.getTrackById(mediaId)?.uri?.let(Uri::parse)
+            },
+            ioDispatcher = Dispatchers.IO,
+        )
 
         val libraryCallback = HAudioMediaLibraryCallback(
             trackDao = trackDao,
@@ -69,7 +74,15 @@ class HAudioPlaybackService : MediaLibraryService() {
                 .map { it.pauseOnDisconnect }
                 .distinctUntilChanged()
                 .collect { pauseOnDisconnect ->
-                    player.setHandleAudioBecomingNoisy(pauseOnDisconnect)
+                    player.setPauseOnDisconnect(pauseOnDisconnect)
+                }
+        }
+
+        serviceScope.launch {
+            dspPreferencesRepository.dspSettings
+                .distinctUntilChanged()
+                .collect { settings ->
+                    audioEngineController.applyDspSettings(settings)
                 }
         }
     }

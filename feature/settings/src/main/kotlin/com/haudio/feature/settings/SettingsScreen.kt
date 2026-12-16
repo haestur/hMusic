@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +61,7 @@ public fun SettingsRoute(
     onBackClick: () -> Unit,
     onManageFoldersClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenEqualizerClick: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -70,6 +72,7 @@ public fun SettingsRoute(
         onIntent = viewModel::onIntent,
         onBackClick = onBackClick,
         onManageFoldersClick = onManageFoldersClick,
+        onOpenEqualizerClick = onOpenEqualizerClick,
         modifier = modifier,
     )
 }
@@ -83,6 +86,7 @@ public fun SettingsScreen(
     onBackClick: () -> Unit,
     onManageFoldersClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenEqualizerClick: () -> Unit = {},
 ) {
     val prefs = state.preferences
 
@@ -266,6 +270,39 @@ public fun SettingsScreen(
 
             item(key = "audio") {
                 SettingsSectionCard(title = "Аудио и вывод") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenEqualizerClick)
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Equalizer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Эквалайзер и DSP",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "20-полосный GEQ, пресеты, Preamp, Limiter и баланс",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
                     SettingLabel(text = "Режим вывода по умолчанию")
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         AudioOutputMode.entries.forEach { mode ->

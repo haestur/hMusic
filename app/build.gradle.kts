@@ -27,6 +27,10 @@ android {
         versionCode = ciVersionCode
         versionName = ciVersionName
 
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
