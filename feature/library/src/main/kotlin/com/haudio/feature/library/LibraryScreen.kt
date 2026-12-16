@@ -6,8 +6,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +46,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,8 +55,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -62,8 +68,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.haudio.core.designsystem.components.HAudioGlassSurface
 import com.haudio.core.designsystem.components.pressBounce
+import com.haudio.core.designsystem.theme.HAudioShapeTokens
 import com.haudio.core.model.Album
 import com.haudio.core.model.Artist
+import com.haudio.core.model.AudioFormatFormatter
 import com.haudio.core.model.AudioTrack
 import com.haudio.core.model.LibraryScanState
 import com.haudio.core.model.Playlist
@@ -74,6 +82,9 @@ public fun LibraryRoute(
     onAlbumClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     topContentPadding: PaddingValues = PaddingValues(),
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -97,6 +108,9 @@ public fun LibraryRoute(
         onRequestPermission = { permissionLauncher.launch(requiredPermission) },
         onAlbumClick = { album -> onAlbumClick(album.id) },
         topContentPadding = topContentPadding,
+        onAnalyzeTrack = onAnalyzeTrack,
+        onEditTags = onEditTags,
+        onShowSignalPath = onShowSignalPath,
         modifier = modifier,
     )
 }
@@ -110,8 +124,12 @@ public fun LibraryScreen(
     onAlbumClick: (Album) -> Unit,
     modifier: Modifier = Modifier,
     topContentPadding: PaddingValues = PaddingValues(),
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
 ) {
     var trackForPlaylistDialog by remember { mutableStateOf<AudioTrack?>(null) }
+    var trackForContextMenu by remember { mutableStateOf<AudioTrack?>(null) }
 
     Column(
         modifier = modifier
@@ -193,6 +211,7 @@ public fun LibraryScreen(
                                 onClick = {
                                     onIntent(LibraryUiIntent.PlayTrack(track = track, queue = state.tracks))
                                 },
+                                onLongClick = { trackForContextMenu = track },
                                 onAddToPlaylistClick = { trackForPlaylistDialog = track },
                             )
                         }
@@ -269,6 +288,20 @@ public fun LibraryScreen(
             onDismiss = { trackForPlaylistDialog = null },
         )
     }
+
+    val contextTrack = trackForContextMenu
+    if (contextTrack != null) {
+        TrackContextMenuSheet(
+            track = contextTrack,
+            onDismiss = { trackForContextMenu = null },
+            onAnalyzeTrack = onAnalyzeTrack,
+            onEditTags = onEditTags,
+            onShowSignalPath = onShowSignalPath,
+            onPlayNext = { onIntent(LibraryUiIntent.PlayNext(it)) },
+            onAddToQueue = { onIntent(LibraryUiIntent.AddToQueue(it)) },
+            onAddToPlaylist = { trackForPlaylistDialog = it },
+        )
+    }
 }
 
 @Composable
@@ -312,68 +345,85 @@ private fun AudioPermissionCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 public fun TrackListItem(
     track: AudioTrack,
     onClick: () -> Unit,
     onAddToPlaylistClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .pressBounce(interactionSource, pressedScale = 0.985f)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TrackArtwork(
-            albumArtUri = track.albumArtUri,
-            modifier = Modifier.size(52.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    val haptic = LocalHapticFeedback.current
+    val baseViewConfig = LocalViewConfiguration.current
+    val longPressViewConfig = remember(baseViewConfig) {
+        LongPress850ViewConfiguration(baseViewConfig)
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides longPressViewConfig) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+                .clip(HAudioShapeTokens.ListRow)
+                .pressBounce(interactionSource, pressedScale = 0.985f)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = onLongClick?.let { callback ->
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            callback()
+                        }
+                    },
+                )
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            TrackArtwork(
+                albumArtUri = track.albumArtUri,
+                modifier = Modifier.size(52.dp),
             )
-            Text(
-                text = "${track.artist} • ${track.album}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                FormatBadge(text = formatBadgeText(track))
                 Text(
-                    text = formatDurationMs(track.durationMs),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = track.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${track.artist} • ${track.album}",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FormatBadge(text = formatBadgeText(track))
+                    Text(
+                        text = formatDurationMs(track.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-        }
-        if (onAddToPlaylistClick != null) {
-            IconButton(onClick = onAddToPlaylistClick) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    contentDescription = "Добавить в плейлист",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (onAddToPlaylistClick != null) {
+                IconButton(onClick = onAddToPlaylistClick) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        contentDescription = "Добавить в плейлист",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -386,7 +436,7 @@ public fun TrackArtwork(
 ) {
     Box(
         modifier = modifier
-            .clip(MaterialTheme.shapes.medium)
+            .clip(HAudioShapeTokens.Artwork)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -414,7 +464,7 @@ public fun FormatBadge(
     Surface(
         modifier = modifier,
         color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = MaterialTheme.shapes.extraSmall,
+        shape = HAudioShapeTokens.FormatBadge,
     ) {
         Text(
             text = text,
@@ -435,19 +485,21 @@ internal fun AlbumListItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(HAudioShapeTokens.ListRow)
             .pressBounce(interactionSource, pressedScale = 0.985f)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .size(56.dp)
-                .clip(MaterialTheme.shapes.medium)
+                .clip(HAudioShapeTokens.Artwork)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
@@ -633,25 +685,8 @@ internal fun AddToPlaylistDialog(
     )
 }
 
-public fun formatBadgeText(track: AudioTrack): String {
-    val fmt = track.format.ifBlank { "AUDIO" }
-    val rateKhz = if (track.sampleRateHz > 0) {
-        val khz = track.sampleRateHz / 1000.0
-        if (track.sampleRateHz % 1000 == 0) {
-            "${track.sampleRateHz / 1000} kHz"
-        } else {
-            String.format(Locale.US, "%.1f kHz", khz)
-        }
-    } else {
-        null
-    }
-    return when {
-        track.bitDepth > 0 && rateKhz != null -> "$fmt • ${track.bitDepth}-bit / $rateKhz"
-        track.bitrateKbps > 0 -> "$fmt • ${track.bitrateKbps} kbps"
-        rateKhz != null -> "$fmt • $rateKhz"
-        else -> fmt
-    }
-}
+public fun formatBadgeText(track: AudioTrack): String =
+    AudioFormatFormatter.formatTrackQualityBadge(track).ifBlank { "AUDIO" }
 
 public fun formatDurationMs(durationMs: Long): String {
     val totalSec = (durationMs / 1000L).coerceAtLeast(0L)

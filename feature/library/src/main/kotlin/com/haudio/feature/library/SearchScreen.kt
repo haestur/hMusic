@@ -46,7 +46,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.haudio.core.designsystem.components.liquidGlass
+import com.haudio.core.designsystem.components.HAudioGlassScaffold
+import com.haudio.core.designsystem.components.HAudioTopBarBottomHairline
+import com.haudio.core.designsystem.components.liquidGlassTopBar
 import com.haudio.core.designsystem.theme.LocalVisualStyle
 import com.haudio.core.model.AudioTrack
 import com.haudio.core.model.VisualStyle
@@ -56,6 +58,9 @@ public fun SearchRoute(
     onBackClick: () -> Unit,
     onAlbumClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -64,6 +69,9 @@ public fun SearchRoute(
         onIntent = viewModel::onIntent,
         onBackClick = onBackClick,
         onAlbumClick = onAlbumClick,
+        onAnalyzeTrack = onAnalyzeTrack,
+        onEditTags = onEditTags,
+        onShowSignalPath = onShowSignalPath,
         modifier = modifier,
     )
 }
@@ -76,22 +84,21 @@ public fun SearchScreen(
     onBackClick: () -> Unit,
     onAlbumClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val visualStyle = LocalVisualStyle.current
     var trackForPlaylistDialog by remember { mutableStateOf<AudioTrack?>(null) }
+    var trackForContextMenu by remember { mutableStateOf<AudioTrack?>(null) }
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
         keyboardController?.show()
     }
 
-    val topBarModifier = if (visualStyle == VisualStyle.LIQUID_GLASS) {
-        Modifier.liquidGlass(shape = RoundedCornerShape(0.dp), blurRadius = 24.dp)
-    } else {
-        Modifier
-    }
     val topBarColors = if (visualStyle == VisualStyle.LIQUID_GLASS) {
         TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
@@ -107,64 +114,69 @@ public fun SearchScreen(
         )
     }
 
-    Scaffold(
+    HAudioGlassScaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                modifier = topBarModifier,
-                colors = topBarColors,
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Назад",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-                title = {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (state.query.isEmpty()) {
-                            Text(
-                                text = "Поиск музыки...",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        BasicTextField(
-                            value = state.query,
-                            onValueChange = { onIntent(SearchUiIntent.UpdateQuery(it)) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = { keyboardController?.hide() },
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester),
-                        )
-                    }
-                },
-                actions = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { onIntent(SearchUiIntent.ClearQuery) }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassTopBar(),
+            ) {
+                TopAppBar(
+                    colors = topBarColors,
+                    navigationIcon = {
+                        IconButton(onClick = onBackClick) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Очистить запрос",
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Назад",
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                    }
-                },
-            )
+                    },
+                    title = {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (state.query.isEmpty()) {
+                                Text(
+                                    text = "Поиск музыки...",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            BasicTextField(
+                                value = state.query,
+                                onValueChange = { onIntent(SearchUiIntent.UpdateQuery(it)) },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { keyboardController?.hide() },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester),
+                            )
+                        }
+                    },
+                    actions = {
+                        if (state.query.isNotEmpty()) {
+                            IconButton(onClick = { onIntent(SearchUiIntent.ClearQuery) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Очистить запрос",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    },
+                )
+                HAudioTopBarBottomHairline(modifier = Modifier.align(Alignment.BottomCenter))
+            }
         },
     ) { innerPadding ->
         Column(
@@ -258,6 +270,7 @@ public fun SearchScreen(
                             TrackListItem(
                                 track = track,
                                 onClick = { onIntent(SearchUiIntent.PlayTrack(track)) },
+                                onLongClick = { trackForContextMenu = track },
                                 onAddToPlaylistClick = { trackForPlaylistDialog = track },
                             )
                         }
@@ -315,6 +328,20 @@ public fun SearchScreen(
                 trackForPlaylistDialog = null
             },
             onDismiss = { trackForPlaylistDialog = null },
+        )
+    }
+
+    val contextTrack = trackForContextMenu
+    if (contextTrack != null) {
+        TrackContextMenuSheet(
+            track = contextTrack,
+            onDismiss = { trackForContextMenu = null },
+            onAnalyzeTrack = onAnalyzeTrack,
+            onEditTags = onEditTags,
+            onShowSignalPath = onShowSignalPath,
+            onPlayNext = { onIntent(SearchUiIntent.PlayNext(it)) },
+            onAddToQueue = { onIntent(SearchUiIntent.AddToQueue(it)) },
+            onAddToPlaylist = { trackForPlaylistDialog = it },
         )
     }
 }

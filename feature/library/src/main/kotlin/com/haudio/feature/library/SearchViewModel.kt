@@ -62,6 +62,8 @@ public sealed interface SearchUiIntent {
     public data object ClearQuery : SearchUiIntent
     public data class SelectFilter(public val filter: SearchFilter) : SearchUiIntent
     public data class PlayTrack(public val track: AudioTrack) : SearchUiIntent
+    public data class PlayNext(public val track: AudioTrack) : SearchUiIntent
+    public data class AddToQueue(public val track: AudioTrack) : SearchUiIntent
     public data class SelectArtist(public val artist: Artist) : SearchUiIntent
     public data class AddTrackToPlaylist(
         public val playlistId: Long,
@@ -177,6 +179,9 @@ public class SearchViewModel @Inject constructor(
                     playbackController.playQueue(tracks = tracks, startIndex = index)
                 }
             }
+
+            is SearchUiIntent.PlayNext -> playbackController.playNext(intent.track)
+            is SearchUiIntent.AddToQueue -> playbackController.addToQueue(intent.track)
 
             is SearchUiIntent.SelectArtist -> {
                 queryFlow.value = intent.artist.name

@@ -104,6 +104,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.bundles.compose)
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
     implementation(libs.bundles.lifecycle)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.exoplayer)

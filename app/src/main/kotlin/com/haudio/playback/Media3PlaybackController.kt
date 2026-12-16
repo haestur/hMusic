@@ -17,6 +17,8 @@ import com.haudio.core.audioengine.PlaybackController
 import com.haudio.core.model.AudioTrack
 import com.haudio.core.model.PlaybackState
 import com.haudio.core.model.RepeatMode
+import com.haudio.core.model.SleepTimerState
+import com.haudio.widget.HAudioWidgetUpdater
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,10 +43,14 @@ class Media3PlaybackController @Inject constructor(
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    private val _sleepTimerState = MutableStateFlow(SleepTimerState())
+    override val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingCommand: ((MediaController) -> Unit)? = null
     private var positionTickerJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var currentQueue: List<AudioTrack> = emptyList()
 
     private val playerListener = object : Player.Listener {
@@ -58,6 +64,13 @@ class Media3PlaybackController @Inject constructor(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val stopAfterTrack = _sleepTimerState.value.stopAfterCurrentTrack
+            val isNaturalTransition = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+            if (stopAfterTrack && isNaturalTransition) {
+                controller?.pause()
+                _sleepTimerState.value = SleepTimerState()
+            }
             syncFromController()
         }
 
@@ -98,6 +111,36 @@ class Media3PlaybackController @Inject constructor(
             mediaController.setMediaItems(mediaItems, safeIndex, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()
+            syncFromController()
+        }
+    }
+
+    override fun playNext(track: AudioTrack) {
+        if (currentQueue.isEmpty()) {
+            playQueue(listOf(track), startIndex = 0)
+            return
+        }
+        val insertIndex = (_state.value.currentIndex + 1).coerceIn(0, currentQueue.size)
+        val mutable = currentQueue.toMutableList()
+        mutable.add(insertIndex, track)
+        currentQueue = mutable
+
+        withController { mediaController ->
+            mediaController.addMediaItem(insertIndex, track.toMediaItem())
+            syncFromController()
+        }
+    }
+
+    override fun addToQueue(track: AudioTrack) {
+        if (currentQueue.isEmpty()) {
+            playQueue(listOf(track), startIndex = 0)
+            return
+        }
+        val insertIndex = currentQueue.size
+        currentQueue = currentQueue + track
+
+        withController { mediaController ->
+            mediaController.addMediaItem(insertIndex, track.toMediaItem())
             syncFromController()
         }
     }
@@ -185,6 +228,44 @@ class Media3PlaybackController @Inject constructor(
         }
     }
 
+    override fun setSleepTimer(durationMs: Long?) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (durationMs == null || durationMs <= 0L) {
+            _sleepTimerState.value = SleepTimerState()
+            return
+        }
+        _sleepTimerState.value = SleepTimerState(
+            remainingMs = durationMs,
+            stopAfterCurrentTrack = false,
+        )
+        sleepTimerJob = scope.launch {
+            var remaining = durationMs
+            while (isActive && remaining > 0L) {
+                val step = minOf(1_000L, remaining)
+                delay(step)
+                remaining -= step
+                _sleepTimerState.value = SleepTimerState(
+                    remainingMs = remaining.coerceAtLeast(0L),
+                    stopAfterCurrentTrack = false,
+                )
+            }
+            if (isActive) {
+                controller?.pause()
+                _sleepTimerState.value = SleepTimerState()
+            }
+        }
+    }
+
+    override fun setSleepAfterCurrentTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _sleepTimerState.value = SleepTimerState(
+            remainingMs = 0L,
+            stopAfterCurrentTrack = enabled,
+        )
+    }
+
     private fun connectController() {
         val sessionToken = SessionToken(
             context,
@@ -268,6 +349,12 @@ class Media3PlaybackController @Inject constructor(
                 shuffleEnabled = active.shuffleModeEnabled,
             )
         }
+        HAudioWidgetUpdater.notifyPlaybackStateChanged(
+            context = context,
+            scope = scope,
+            track = track,
+            isPlaying = active.isPlaying,
+        )
     }
 
     private fun AudioTrack.toMediaItem(): MediaItem {

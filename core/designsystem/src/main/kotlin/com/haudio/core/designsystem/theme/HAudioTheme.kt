@@ -197,10 +197,20 @@ private val MonochromeDark = darkColorScheme(
 
 private val HAudioTypography = Typography()
 
+public object HAudioShapeTokens {
+    public val SectionCard: RoundedCornerShape = RoundedCornerShape(20.dp)
+    public val Artwork: RoundedCornerShape = RoundedCornerShape(12.dp)
+    public val ListRow: RoundedCornerShape = RoundedCornerShape(14.dp)
+    public val FormatBadge: RoundedCornerShape = RoundedCornerShape(8.dp)
+    public val MiniPlayer: RoundedCornerShape = RoundedCornerShape(20.dp)
+    public val DialogSheet: RoundedCornerShape = RoundedCornerShape(28.dp)
+}
+
 private val HAudioShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(24.dp),
+    extraSmall = HAudioShapeTokens.FormatBadge,
+    small = HAudioShapeTokens.Artwork,
+    medium = HAudioShapeTokens.SectionCard,
+    large = HAudioShapeTokens.DialogSheet,
     extraLarge = RoundedCornerShape(32.dp),
 )
 

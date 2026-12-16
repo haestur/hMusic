@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
@@ -21,6 +22,13 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.haudio.core.audioengine.AudioEngineController
+import com.haudio.core.audioengine.BitPerfectAudioHelper
+import com.haudio.core.audioengine.UsbDacManager
+import com.haudio.core.model.AudioOutputMode
+import com.haudio.core.model.AudioTrack
+import com.haudio.core.model.ReplayGainMode
+import com.haudio.core.model.UserPreferences
+import com.haudio.core.network.RemoteStreamResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +45,10 @@ import kotlinx.coroutines.withContext
 class HAudioNativePlayer(
     private val context: Context,
     private val audioEngineController: AudioEngineController,
-    private val resolveMediaUri: suspend (String) -> Uri?,
+    private val bitPerfectAudioHelper: BitPerfectAudioHelper,
+    private val usbDacManager: UsbDacManager,
+    private val resolveTrackMetadata: suspend (mediaId: String, uri: Uri?) -> AudioTrack?,
+    private val remoteStreamResolver: RemoteStreamResolver? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
@@ -55,6 +66,7 @@ class HAudioNativePlayer(
     private var nextEntryUid = 0L
     private var currentIndex: Int = C.INDEX_UNSET
     private var loadedEntryUid: String? = null
+    private var queuedNextUid: String? = null
     private var pendingPositionMs: Long = 0L
 
     private var currentPlayWhenReady: Boolean = false
@@ -67,7 +79,7 @@ class HAudioNativePlayer(
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .build()
 
-    private var pauseOnDisconnect: Boolean = true
+    private var userPreferences: UserPreferences = UserPreferences()
     private var noisyReceiverRegistered: Boolean = false
     private var resumeOnAudioFocusGain: Boolean = false
     private var activeFocusRequest: AudioFocusRequest? = null
@@ -76,7 +88,7 @@ class HAudioNativePlayer(
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && pauseOnDisconnect) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && userPreferences.pauseOnDisconnect) {
                 pauseFromSystemEvent()
             }
         }
@@ -107,9 +119,61 @@ class HAudioNativePlayer(
         }
     }
 
-    fun setPauseOnDisconnect(enabled: Boolean) {
-        pauseOnDisconnect = enabled
+    init {
+        usbDacManager.register(
+            onUsbDisconnected = {
+                audioEngineController.disconnectUsbDac()
+                pauseFromSystemEvent()
+            },
+        )
+        remoteStreamResolver?.let { resolver ->
+            scope.launch {
+                resolver.icyMetadata.collect { icy ->
+                    val entry = queue.getOrNull(currentIndex) ?: return@collect
+                    val scheme = entry.mediaItem.localConfiguration?.uri?.scheme?.lowercase().orEmpty()
+                    if ((scheme == "http" || scheme == "https") && icy != null) {
+                        val baseMeta = entry.mediaItem.mediaMetadata
+                        val updatedMeta = baseMeta.buildUpon()
+                            .setTitle(icy.title.ifBlank { icy.streamTitle })
+                            .setArtist(icy.artist.ifBlank { baseMeta.artist })
+                            .build()
+                        val updatedItem = entry.mediaItem.buildUpon()
+                            .setMediaMetadata(updatedMeta)
+                            .build()
+                        queue[currentIndex] = entry.copy(mediaItem = updatedItem)
+                        invalidateState()
+                    }
+                }
+            }
+        }
+    }
+
+    fun updatePreferences(preferences: UserPreferences) {
+        val prevMode = userPreferences.audioOutputMode
+        val prevGapless = userPreferences.gaplessPlayback
+        val prevCrossfade = userPreferences.crossfadeMs
+        userPreferences = preferences
         updateNoisyReceiverRegistration()
+
+        audioEngineController.setPlaybackOptions(
+            gaplessEnabled = preferences.gaplessPlayback,
+            crossfadeMs = preferences.crossfadeMs,
+        )
+
+        if (prevMode != preferences.audioOutputMode && preferences.audioOutputMode == AudioOutputMode.SYSTEM) {
+            bitPerfectAudioHelper.clearPreferredAttributes()
+            audioEngineController.disconnectUsbDac()
+            audioEngineController.configureOutput(
+                modeCode = 0,
+                deviceId = 0,
+                exclusive = false,
+                statusLabel = "System (Oboe Shared)",
+            )
+        }
+
+        if (prevGapless != preferences.gaplessPlayback || prevCrossfade != preferences.crossfadeMs) {
+            scheduleGaplessNextIfNeeded()
+        }
     }
 
     override fun getState(): State {
@@ -162,6 +226,8 @@ class HAudioNativePlayer(
             queue.add(QueueEntry(uid = nextUid(), mediaItem = item))
         }
         loadedEntryUid = null
+        queuedNextUid = null
+        audioEngineController.clearNextFd()
         pendingPositionMs = if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs.coerceAtLeast(0L)
 
         if (queue.isEmpty()) {
@@ -194,6 +260,7 @@ class HAudioNativePlayer(
         } else if (insertIndex <= currentIndex) {
             currentIndex += entries.size
         }
+        scheduleGaplessNextIfNeeded()
         return Futures.immediateVoidFuture()
     }
 
@@ -206,6 +273,8 @@ class HAudioNativePlayer(
         for (i in safeTo - 1 downTo safeFrom) {
             queue.removeAt(i)
         }
+        queuedNextUid = null
+        audioEngineController.clearNextFd()
 
         if (queue.isEmpty()) {
             openJob?.cancel()
@@ -234,10 +303,14 @@ class HAudioNativePlayer(
 
             currentIndex >= safeTo -> {
                 currentIndex -= (safeTo - safeFrom)
+                scheduleGaplessNextIfNeeded()
                 Futures.immediateVoidFuture()
             }
 
-            else -> Futures.immediateVoidFuture()
+            else -> {
+                scheduleGaplessNextIfNeeded()
+                Futures.immediateVoidFuture()
+            }
         }
     }
 
@@ -260,6 +333,7 @@ class HAudioNativePlayer(
         if (currentUid != null) {
             currentIndex = queue.indexOfFirst { it.uid == currentUid }
         }
+        scheduleGaplessNextIfNeeded()
         return Futures.immediateVoidFuture()
     }
 
@@ -363,7 +437,9 @@ class HAudioNativePlayer(
         currentPlayWhenReady = false
         currentPlaybackState = Player.STATE_IDLE
         loadedEntryUid = null
+        queuedNextUid = null
         pendingPositionMs = 0L
+        remoteStreamResolver?.closeActiveStream()
         audioEngineController.stop()
         abandonAudioFocus()
         updateNoisyReceiverRegistration()
@@ -372,11 +448,13 @@ class HAudioNativePlayer(
 
     override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
         currentRepeatMode = repeatMode
+        scheduleGaplessNextIfNeeded()
         return Futures.immediateVoidFuture()
     }
 
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
         currentShuffleEnabled = shuffleModeEnabled
+        scheduleGaplessNextIfNeeded()
         return Futures.immediateVoidFuture()
     }
 
@@ -392,7 +470,10 @@ class HAudioNativePlayer(
         openJob?.cancel()
         stopMonitor()
         unregisterNoisyReceiver()
+        usbDacManager.unregister()
+        bitPerfectAudioHelper.clearPreferredAttributes()
         abandonAudioFocus()
+        remoteStreamResolver?.closeActiveStream()
         audioEngineController.release()
         scope.cancel()
         return Futures.immediateVoidFuture()
@@ -401,6 +482,8 @@ class HAudioNativePlayer(
     private fun openEntryAsync(index: Int, startPosMs: Long): ListenableFuture<Void?> {
         openJob?.cancel()
         stopMonitor()
+        queuedNextUid = null
+        audioEngineController.clearNextFd()
         val entry = queue.getOrNull(index) ?: return Futures.immediateVoidFuture()
         val future = SettableFuture.create<Void?>()
         currentPlaybackState = Player.STATE_BUFFERING
@@ -408,12 +491,39 @@ class HAudioNativePlayer(
         openJob = scope.launch {
             try {
                 val openResult = withContext(ioDispatcher) {
-                    val uri = entry.mediaItem.localConfiguration?.uri
-                        ?: resolveMediaUri(entry.mediaItem.mediaId)
+                    val domainTrack = resolveTrackMetadata(
+                        entry.mediaItem.mediaId,
+                        entry.mediaItem.localConfiguration?.uri,
+                    )
+                    val uri = domainTrack?.uri?.let(Uri::parse)
+                        ?: entry.mediaItem.localConfiguration?.uri
                         ?: return@withContext OpenResult.Failed
 
-                    val opened = context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                        audioEngineController.openFd(pfd.fd)
+                    configureReplayGainForTrack(domainTrack, index)
+                    configureAudioOutputRoute(
+                        sampleRateHz = domainTrack?.sampleRateHz?.takeIf { it > 0 } ?: 48_000,
+                        bitDepth = domainTrack?.bitDepth?.takeIf { it > 0 } ?: 24,
+                    )
+                    audioEngineController.setPlaybackOptions(
+                        gaplessEnabled = userPreferences.gaplessPlayback,
+                        crossfadeMs = userPreferences.crossfadeMs,
+                    )
+
+                    val cueStart = domainTrack?.cueStartMs ?: 0L
+                    val cueEnd = domainTrack?.cueEndMs ?: 0L
+
+                    val pfd = if (remoteStreamResolver != null && remoteStreamResolver.isRemoteUri(uri)) {
+                        remoteStreamResolver.openDescriptor(
+                            uri = uri,
+                            fallbackTitle = entry.mediaItem.mediaMetadata.title?.toString().orEmpty(),
+                        )
+                    } else {
+                        remoteStreamResolver?.closeActiveStream()
+                        context.contentResolver.openFileDescriptor(uri, "r")
+                    }
+
+                    val opened = pfd?.use { descriptor ->
+                        audioEngineController.openFd(descriptor.fd, cueStart, cueEnd)
                     } ?: false
 
                     if (!opened) {
@@ -446,6 +556,7 @@ class HAudioNativePlayer(
                                     currentPlayWhenReady = false
                                 }
                             }
+                            scheduleGaplessNextIfNeeded()
                         }
                     }
 
@@ -460,7 +571,7 @@ class HAudioNativePlayer(
             } catch (cancelled: CancellationException) {
                 future.cancel(false)
                 throw cancelled
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 loadedEntryUid = null
                 currentPlayWhenReady = false
                 currentPlaybackState = Player.STATE_ENDED
@@ -472,12 +583,178 @@ class HAudioNativePlayer(
         return future
     }
 
+    private suspend fun configureReplayGainForTrack(
+        track: AudioTrack?,
+        queueIdx: Int,
+    ) {
+        if (track == null || userPreferences.replayGainMode == ReplayGainMode.OFF) {
+            audioEngineController.setTrackReplayGainDb(0f)
+            return
+        }
+
+        val gainDb = when (userPreferences.replayGainMode) {
+            ReplayGainMode.OFF -> 0f
+            ReplayGainMode.TRACK -> track.replayGainTrackDb ?: userPreferences.replayGainPreampDb
+            ReplayGainMode.ALBUM -> track.replayGainAlbumDb ?: track.replayGainTrackDb ?: userPreferences.replayGainPreampDb
+            ReplayGainMode.AUTO -> {
+                val prevTrackId = queue.getOrNull(queueIdx - 1)?.mediaItem?.mediaId
+                val nextTrackId = queue.getOrNull(queueIdx + 1)?.mediaItem?.mediaId
+                val prevAlbum = prevTrackId?.let { resolveTrackMetadata(it, null)?.album }
+                val nextAlbum = nextTrackId?.let { resolveTrackMetadata(it, null)?.album }
+                val sameAlbumAdjacent = (prevAlbum != null && prevAlbum == track.album) ||
+                    (nextAlbum != null && nextAlbum == track.album)
+                if (sameAlbumAdjacent) {
+                    track.replayGainAlbumDb ?: track.replayGainTrackDb ?: userPreferences.replayGainPreampDb
+                } else {
+                    track.replayGainTrackDb ?: userPreferences.replayGainPreampDb
+                }
+            }
+        }
+        audioEngineController.setTrackReplayGainDb(gainDb)
+    }
+
+    private fun configureAudioOutputRoute(
+        sampleRateHz: Int,
+        bitDepth: Int,
+    ) {
+        when (userPreferences.audioOutputMode) {
+            AudioOutputMode.SYSTEM -> {
+                bitPerfectAudioHelper.clearPreferredAttributes()
+                audioEngineController.disconnectUsbDac()
+                audioEngineController.configureOutput(
+                    modeCode = 0,
+                    deviceId = 0,
+                    exclusive = false,
+                    statusLabel = "System (Oboe Shared)",
+                )
+            }
+
+            AudioOutputMode.BIT_PERFECT -> {
+                audioEngineController.disconnectUsbDac()
+                val resolution = bitPerfectAudioHelper.tryConfigureBitPerfect(
+                    sampleRateHz = sampleRateHz,
+                    bitDepth = bitDepth,
+                )
+                audioEngineController.configureOutput(
+                    modeCode = 1,
+                    deviceId = resolution.targetDeviceId,
+                    exclusive = true,
+                    statusLabel = resolution.fallbackDescription,
+                )
+            }
+
+            AudioOutputMode.DIRECT_USB_DAC -> {
+                bitPerfectAudioHelper.clearPreferredAttributes()
+                val usbDevice = usbDacManager.findAttachedAudioDac()
+                if (usbDevice == null) {
+                    audioEngineController.disconnectUsbDac()
+                    audioEngineController.configureOutput(
+                        modeCode = 0,
+                        deviceId = 0,
+                        exclusive = false,
+                        statusLabel = "Oboe Audio (USB ЦАП не подключен)",
+                    )
+                    return
+                }
+                if (!usbDacManager.hasPermission(usbDevice)) {
+                    usbDacManager.requestPermission(usbDevice)
+                    audioEngineController.configureOutput(
+                        modeCode = 0,
+                        deviceId = 0,
+                        exclusive = false,
+                        statusLabel = "Oboe Audio (ожидание разрешения USB)",
+                    )
+                    return
+                }
+                val opened = usbDacManager.openConnection(usbDevice)
+                if (opened != null) {
+                    val (connection, descriptor) = opened
+                    val chosenRate = if (sampleRateHz in descriptor.sampleRates) {
+                        sampleRateHz
+                    } else {
+                        descriptor.sampleRates.maxOrNull() ?: sampleRateHz
+                    }
+                    if (audioEngineController.openUsbDac(connection.fileDescriptor, descriptor, chosenRate)) {
+                        audioEngineController.configureOutput(
+                            modeCode = 2,
+                            deviceId = 0,
+                            exclusive = true,
+                            statusLabel = "Direct USB DAC (${descriptor.deviceName})",
+                        )
+                        return
+                    }
+                }
+                audioEngineController.configureOutput(
+                    modeCode = 0,
+                    deviceId = 0,
+                    exclusive = false,
+                    statusLabel = "Oboe Fallback (USB endpoint busy)",
+                )
+            }
+        }
+    }
+
+    private fun scheduleGaplessNextIfNeeded() {
+        if (!userPreferences.gaplessPlayback || queue.isEmpty()) {
+            queuedNextUid = null
+            audioEngineController.clearNextFd()
+            return
+        }
+        val nextIdx = if (currentRepeatMode == Player.REPEAT_MODE_ONE) currentIndex else computeNextIndex()
+        if (nextIdx == null || nextIdx !in queue.indices) {
+            queuedNextUid = null
+            audioEngineController.clearNextFd()
+            return
+        }
+        val nextEntry = queue[nextIdx]
+        if (nextEntry.uid == queuedNextUid) return
+        queuedNextUid = nextEntry.uid
+
+        scope.launch(ioDispatcher) {
+            val domainTrack = resolveTrackMetadata(
+                nextEntry.mediaItem.mediaId,
+                nextEntry.mediaItem.localConfiguration?.uri,
+            )
+            val uri = domainTrack?.uri?.let(Uri::parse)
+                ?: nextEntry.mediaItem.localConfiguration?.uri
+                ?: return@launch
+            if (remoteStreamResolver?.isRemoteUri(uri) == true) {
+                return@launch
+            }
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                audioEngineController.queueNextFd(
+                    fd = pfd.fd,
+                    cueStartMs = domainTrack?.cueStartMs ?: 0L,
+                    cueEndMs = domainTrack?.cueEndMs ?: 0L,
+                )
+            }
+        }
+    }
+
     private fun startMonitor() {
         if (monitorJob?.isActive == true) return
         monitorJob = scope.launch {
             while (isActive && currentPlayWhenReady) {
                 delay(MONITOR_INTERVAL_MS)
-                if (audioEngineController.isTrackEnded()) {
+                if (audioEngineController.isUsbDisconnected()) {
+                    audioEngineController.disconnectUsbDac()
+                    pauseFromSystemEvent()
+                    break
+                }
+                if (audioEngineController.consumeGaplessTransition()) {
+                    val nextIdx = if (currentRepeatMode == Player.REPEAT_MODE_ONE) currentIndex else computeNextIndex()
+                    if (nextIdx != null && nextIdx in queue.indices) {
+                        currentIndex = nextIdx
+                        loadedEntryUid = queue[nextIdx].uid
+                        queuedNextUid = null
+                        val newDur = audioEngineController.getDurationMs()
+                        if (newDur > 0L) {
+                            queue[nextIdx] = queue[nextIdx].copy(durationMs = newDur)
+                        }
+                        invalidateState()
+                        scheduleGaplessNextIfNeeded()
+                    }
+                } else if (audioEngineController.isTrackEnded()) {
                     handleTrackCompleted()
                 }
             }
@@ -588,7 +865,7 @@ class HAudioNativePlayer(
     }
 
     private fun updateNoisyReceiverRegistration() {
-        val shouldRegister = pauseOnDisconnect && currentPlayWhenReady
+        val shouldRegister = userPreferences.pauseOnDisconnect && currentPlayWhenReady
         if (shouldRegister && !noisyReceiverRegistered) {
             ContextCompat.registerReceiver(
                 context,

@@ -115,7 +115,10 @@ bool FFmpegDecoder::openFd(int fd) {
     if (dupFd < 0) {
         return false;
     }
-    ::lseek64(dupFd, 0, SEEK_SET);
+    const bool isSeekable = (::lseek64(dupFd, 0, SEEK_CUR) >= 0);
+    if (isSeekable) {
+        ::lseek64(dupFd, 0, SEEK_SET);
+    }
 
     fdCtx_ = std::make_unique<FdContext>(FdContext{dupFd});
 
@@ -139,6 +142,7 @@ bool FFmpegDecoder::openFd(int fd) {
         close();
         return false;
     }
+    rawAvio->seekable = isSeekable ? AVIO_SEEKABLE_NORMAL : 0;
     avioCtx_.reset(rawAvio);
 
     AVFormatContext* rawFmt = avformat_alloc_context();
@@ -193,12 +197,18 @@ bool FFmpegDecoder::openFd(int fd) {
         return false;
     }
 
-    const int32_t sampleRate = std::max(8000, codecCtx_->sample_rate);
+    const std::string codecName = decoder->name != nullptr ? std::string(decoder->name) : std::string("unknown");
+    const bool isDsdCodec = codecName.rfind("dsd_", 0) == 0;
+    const int32_t pcmSampleRate = std::max(8000, codecCtx_->sample_rate);
+    const int32_t displaySampleRate = isDsdCodec ? (pcmSampleRate * 8) : pcmSampleRate;
     const int32_t channels = std::max(1, codecCtx_->ch_layout.nb_channels);
 
-    int32_t bitDepth = stream->codecpar->bits_per_raw_sample;
+    int32_t bitDepth = isDsdCodec ? 1 : stream->codecpar->bits_per_raw_sample;
     if (bitDepth <= 0) {
         bitDepth = stream->codecpar->bits_per_coded_sample;
+    }
+    if (bitDepth <= 0) {
+        bitDepth = av_get_bits_per_sample(stream->codecpar->codec_id);
     }
     if (bitDepth <= 0) {
         const int bytesPerSample = av_get_bytes_per_sample(codecCtx_->sample_fmt);
@@ -218,8 +228,8 @@ bool FFmpegDecoder::openFd(int fd) {
     }
 
     streamInfo_ = DecodedStreamInfo{
-        .codecName = decoder->name != nullptr ? std::string(decoder->name) : std::string("unknown"),
-        .sampleRateHz = sampleRate,
+        .codecName = codecName,
+        .sampleRateHz = displaySampleRate,
         .bitDepth = bitDepth,
         .channels = channels,
         .bitrateKbps = static_cast<int32_t>(std::max<int64_t>(0, bitrate / 1000)),
@@ -227,7 +237,7 @@ bool FFmpegDecoder::openFd(int fd) {
     };
 
     decoderFlushed_ = false;
-    if (!initResampler(sampleRate)) {
+    if (!initResampler(pcmSampleRate)) {
         close();
         return false;
     }

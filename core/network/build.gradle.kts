@@ -38,11 +38,13 @@ android {
 
 dependencies {
     implementation(projects.core.model)
+    implementation(projects.core.database)
     implementation(projects.core.sourceApi)
 
     implementation(libs.bundles.ktor)
     implementation(libs.smbj)
     implementation(libs.sardine.android)
+    implementation(libs.androidx.security.crypto)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

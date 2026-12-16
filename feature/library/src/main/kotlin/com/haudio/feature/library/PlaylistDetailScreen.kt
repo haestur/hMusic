@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.haudio.core.designsystem.components.HAudioGlassScaffold
 import com.haudio.core.designsystem.components.HAudioTopBar
 import com.haudio.core.model.AudioTrack
 import kotlinx.collections.immutable.ImmutableList
@@ -53,6 +54,9 @@ public fun PlaylistDetailRoute(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
     bottomOverlayPadding: Dp = 0.dp,
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
     viewModel: PlaylistDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -61,6 +65,9 @@ public fun PlaylistDetailRoute(
         onIntent = viewModel::onIntent,
         onBackClick = onBackClick,
         bottomOverlayPadding = bottomOverlayPadding,
+        onAnalyzeTrack = onAnalyzeTrack,
+        onEditTags = onEditTags,
+        onShowSignalPath = onShowSignalPath,
         modifier = modifier,
     )
 }
@@ -72,12 +79,15 @@ public fun PlaylistDetailScreen(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
     bottomOverlayPadding: Dp = 0.dp,
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
 ) {
     var showAddTracksDialog by remember { mutableStateOf(false) }
+    var trackForContextMenu by remember { mutableStateOf<AudioTrack?>(null) }
 
-    Scaffold(
+    HAudioGlassScaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             HAudioTopBar(
                 title = state.playlist?.name ?: "Плейлист",
@@ -178,6 +188,7 @@ public fun PlaylistDetailScreen(
                             TrackListItem(
                                 track = track,
                                 onClick = { onIntent(PlaylistDetailUiIntent.PlayTrack(index)) },
+                                onLongClick = { trackForContextMenu = track },
                             )
                         }
                         IconButton(
@@ -203,6 +214,21 @@ public fun PlaylistDetailScreen(
                 showAddTracksDialog = false
             },
             onDismiss = { showAddTracksDialog = false },
+        )
+    }
+
+    val contextTrack = trackForContextMenu
+    if (contextTrack != null) {
+        TrackContextMenuSheet(
+            track = contextTrack,
+            onDismiss = { trackForContextMenu = null },
+            onAnalyzeTrack = onAnalyzeTrack,
+            onEditTags = onEditTags,
+            onShowSignalPath = onShowSignalPath,
+            onPlayNext = { onIntent(PlaylistDetailUiIntent.PlayNext(it)) },
+            onAddToQueue = { onIntent(PlaylistDetailUiIntent.AddToQueue(it)) },
+            onAddToPlaylist = { showAddTracksDialog = true },
+            onRemoveFromPlaylist = { onIntent(PlaylistDetailUiIntent.RemoveTrack(it.id)) },
         )
     }
 }

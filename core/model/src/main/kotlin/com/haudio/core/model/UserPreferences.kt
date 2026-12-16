@@ -46,6 +46,7 @@ public enum class ReplayGainMode {
     OFF,
     TRACK,
     ALBUM,
+    AUTO,
 }
 
 @Serializable
@@ -61,10 +62,13 @@ public data class UserPreferences(
     public val pauseOnDisconnect: Boolean = true,
     public val gaplessPlayback: Boolean = true,
     public val replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
+    public val crossfadeMs: Int = 0,
+    public val replayGainPreampDb: Float = 0f,
 ) {
     public companion object {
         public const val DEFAULT_PLAYLIST_COLUMNS: Int = 2
         public const val MIN_PLAYLIST_COLUMNS: Int = 2
         public const val MAX_PLAYLIST_COLUMNS: Int = 4
+        public const val MAX_CROSSFADE_MS: Int = 12_000
     }
 }

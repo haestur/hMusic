@@ -1,6 +1,7 @@
 package com.haudio.playback
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -35,14 +36,25 @@ class HAudioMediaLibraryCallback(
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val uriParser: (String) -> Uri = Uri::parse,
+    private val artUriMapper: (albumArtUri: String?, trackUri: String?) -> Uri? = { art, _ ->
+        art?.let(uriParser)
+    },
+    private val onGrantArtPermission: (packageName: String, uri: Uri) -> Unit = { _, _ -> },
+    private val contentStyleExtrasBuilder: ((browsableStyle: Int?, playableStyle: Int?) -> Bundle)? = null,
 ) : MediaLibrarySession.Callback {
 
     override fun onGetLibraryRoot(
         session: MediaLibrarySession,
         browser: MediaSession.ControllerInfo,
         params: LibraryParams?,
-    ): ListenableFuture<LibraryResult<MediaItem>> =
-        Futures.immediateFuture(LibraryResult.ofItem(buildRootItem(), params))
+    ): ListenableFuture<LibraryResult<MediaItem>> {
+        val rootParams = contentStyleExtrasBuilder?.let { builder ->
+            LibraryParams.Builder()
+                .setExtras(builder(CONTENT_STYLE_LIST, CONTENT_STYLE_LIST))
+                .build()
+        } ?: params
+        return Futures.immediateFuture(LibraryResult.ofItem(buildRootItem(), rootParams))
+    }
 
     override fun onGetChildren(
         session: MediaLibrarySession,
@@ -52,17 +64,21 @@ class HAudioMediaLibraryCallback(
         pageSize: Int,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = futureOnIo {
+        val pkg = browser.packageName
         val children = when {
             parentId == ROOT_ID -> buildTopCategories()
             parentId == CATEGORY_TRACKS -> {
                 val minDurationMs = currentMinDurationMs()
                 trackDao.getAllTracksOnce(minDurationMs)
-                    .map { it.toDomain().toPlayableMediaItem() }
+                    .map { it.toDomain().toPlayableMediaItem(pkg) }
             }
 
             parentId == CATEGORY_ALBUMS -> {
                 val minDurationMs = currentMinDurationMs()
-                buildAlbumItems(trackDao.getAllTracksOnce(minDurationMs).map { it.toDomain() })
+                buildAlbumItems(
+                    tracks = trackDao.getAllTracksOnce(minDurationMs).map { it.toDomain() },
+                    browserPackage = pkg,
+                )
             }
 
             parentId == CATEGORY_PLAYLISTS -> {
@@ -73,6 +89,8 @@ class HAudioMediaLibraryCallback(
                             title = row.name,
                             subtitle = "${row.trackCount} трек(ов)",
                             mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST,
+                            browsableStyle = CONTENT_STYLE_GRID,
+                            playableStyle = CONTENT_STYLE_LIST,
                         )
                     }
             }
@@ -94,7 +112,7 @@ class HAudioMediaLibraryCallback(
                             { it.title.lowercase() },
                         ),
                     )
-                    .map { it.toPlayableMediaItem() }
+                    .map { it.toPlayableMediaItem(pkg) }
                     .toList()
             }
 
@@ -102,7 +120,7 @@ class HAudioMediaLibraryCallback(
                 val playlistId = parentId.removePrefix(PLAYLIST_PREFIX).toLongOrNull()
                     ?: return@futureOnIo LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
                 playlistDao.getTracksForPlaylistOnce(playlistId)
-                    .map { it.toDomain().toPlayableMediaItem() }
+                    .map { it.toDomain().toPlayableMediaItem(pkg) }
             }
 
             else -> return@futureOnIo LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
@@ -116,6 +134,7 @@ class HAudioMediaLibraryCallback(
         browser: MediaSession.ControllerInfo,
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> = futureOnIo {
+        val pkg = browser.packageName
         val item = when {
             mediaId == ROOT_ID -> buildRootItem()
             mediaId == CATEGORY_TRACKS -> buildTopCategories()[0]
@@ -123,7 +142,10 @@ class HAudioMediaLibraryCallback(
             mediaId == CATEGORY_PLAYLISTS -> buildTopCategories()[2]
             mediaId.startsWith(ALBUM_PREFIX) -> {
                 val albumId = mediaId.removePrefix(ALBUM_PREFIX)
-                buildAlbumItems(trackDao.getAllTracksOnce(currentMinDurationMs()).map { it.toDomain() })
+                buildAlbumItems(
+                    tracks = trackDao.getAllTracksOnce(currentMinDurationMs()).map { it.toDomain() },
+                    browserPackage = pkg,
+                )
                     .firstOrNull { it.mediaId == mediaId }
                     ?: run {
                         if (albumId.isBlank()) null else null
@@ -139,6 +161,8 @@ class HAudioMediaLibraryCallback(
                             title = row.name,
                             subtitle = "${row.trackCount} трек(ов)",
                             mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST,
+                            browsableStyle = CONTENT_STYLE_GRID,
+                            playableStyle = CONTENT_STYLE_LIST,
                         )
                     }
                 }
@@ -146,7 +170,7 @@ class HAudioMediaLibraryCallback(
 
             else -> {
                 val trackId = mediaId.removePrefix(TRACK_PREFIX)
-                trackDao.getTrackById(trackId)?.toDomain()?.toPlayableMediaItem()
+                trackDao.getTrackById(trackId)?.toDomain()?.toPlayableMediaItem(pkg)
             }
         }
 
@@ -207,11 +231,12 @@ class HAudioMediaLibraryCallback(
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = futureOnIo {
         val trimmed = query.trim()
+        val pkg = browser.packageName
         val results = if (trimmed.isEmpty()) {
             emptyList()
         } else {
             trackDao.searchTracksOnce(trimmed, currentMinDurationMs())
-                .map { it.toDomain().toPlayableMediaItem() }
+                .map { it.toDomain().toPlayableMediaItem(pkg) }
         }
         LibraryResult.ofItemList(results.paginate(page = page, pageSize = pageSize), params)
     }
@@ -290,30 +315,42 @@ class HAudioMediaLibraryCallback(
             title = "Все треки",
             subtitle = null,
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
+            browsableStyle = CONTENT_STYLE_LIST,
+            playableStyle = CONTENT_STYLE_LIST,
         ),
         buildBrowsableItem(
             mediaId = CATEGORY_ALBUMS,
             title = "Альбомы",
             subtitle = null,
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
+            browsableStyle = CONTENT_STYLE_GRID,
+            playableStyle = CONTENT_STYLE_LIST,
         ),
         buildBrowsableItem(
             mediaId = CATEGORY_PLAYLISTS,
             title = "Плейлисты",
             subtitle = null,
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
+            browsableStyle = CONTENT_STYLE_GRID,
+            playableStyle = CONTENT_STYLE_LIST,
         ),
     )
 
-    private fun buildAlbumItems(tracks: List<AudioTrack>): List<MediaItem> =
+    private fun buildAlbumItems(
+        tracks: List<AudioTrack>,
+        browserPackage: String? = null,
+    ): List<MediaItem> =
         tracks.groupBy { track ->
             val artist = track.albumArtist.ifBlank { track.artist }
             Album.createId(track.album, artist)
         }.map { (albumId, albumTracks) ->
             val first = albumTracks.first()
             val artist = first.albumArtist.ifBlank { first.artist }
-            val artUri = albumTracks.firstNotNullOfOrNull { it.albumArtUri }?.let(uriParser)
-            val metadata = MediaMetadata.Builder()
+            val artUri = artUriMapper(albumTracks.firstNotNullOfOrNull { it.albumArtUri }, first.uri)
+            if (artUri != null && !browserPackage.isNullOrBlank()) {
+                onGrantArtPermission(browserPackage, artUri)
+            }
+            val metadataBuilder = MediaMetadata.Builder()
                 .setTitle(first.album)
                 .setArtist(artist)
                 .setSubtitle("$artist • ${albumTracks.size} трек(ов)")
@@ -321,11 +358,12 @@ class HAudioMediaLibraryCallback(
                 .setIsBrowsable(true)
                 .setIsPlayable(false)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_ALBUM)
-                .build()
+            contentStyleExtrasBuilder?.invoke(CONTENT_STYLE_GRID, CONTENT_STYLE_LIST)
+                ?.let(metadataBuilder::setExtras)
 
             MediaItem.Builder()
                 .setMediaId("$ALBUM_PREFIX$albumId")
-                .setMediaMetadata(metadata)
+                .setMediaMetadata(metadataBuilder.build())
                 .build()
         }.sortedBy { it.mediaMetadata.title?.toString()?.lowercase().orEmpty() }
 
@@ -334,27 +372,34 @@ class HAudioMediaLibraryCallback(
         title: String,
         subtitle: String?,
         mediaType: Int,
+        browsableStyle: Int? = null,
+        playableStyle: Int? = null,
     ): MediaItem {
-        val metadata = MediaMetadata.Builder()
+        val metadataBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(mediaType)
-            .build()
+        contentStyleExtrasBuilder?.invoke(browsableStyle, playableStyle)
+            ?.let(metadataBuilder::setExtras)
 
         return MediaItem.Builder()
             .setMediaId(mediaId)
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(metadataBuilder.build())
             .build()
     }
 
-    private fun AudioTrack.toPlayableMediaItem(): MediaItem {
+    private fun AudioTrack.toPlayableMediaItem(browserPackage: String? = null): MediaItem {
+        val artUri = artUriMapper(albumArtUri, uri)
+        if (artUri != null && !browserPackage.isNullOrBlank()) {
+            onGrantArtPermission(browserPackage, artUri)
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
-            .setArtworkUri(albumArtUri?.let(uriParser))
+            .setArtworkUri(artUri)
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -400,5 +445,11 @@ class HAudioMediaLibraryCallback(
         const val TRACK_PREFIX = "track:"
         const val ALBUM_PREFIX = "album:"
         const val PLAYLIST_PREFIX = "playlist:"
+
+        const val CONTENT_STYLE_LIST = 1
+        const val CONTENT_STYLE_GRID = 2
+        const val EXTRA_CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
+        const val EXTRA_CONTENT_STYLE_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
+        const val EXTRA_CONTENT_STYLE_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
     }
 }

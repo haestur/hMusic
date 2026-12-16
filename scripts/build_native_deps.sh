@@ -3,6 +3,8 @@ set -euo pipefail
 
 FFMPEG_VERSION="7.1"
 FFMPEG_URL="https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+TAGLIB_VERSION="1.13.1"
+TAGLIB_URL="https://taglib.org/releases/taglib-${TAGLIB_VERSION}.tar.gz"
 API_LEVEL="26"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,6 +12,10 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 THIRD_PARTY_DIR="${ROOT_DIR}/core/audio-engine/third_party"
 BUILD_ROOT="${THIRD_PARTY_DIR}/build"
 PREBUILT_ROOT="${THIRD_PARTY_DIR}/prebuilt"
+
+TAGS_THIRD_PARTY_DIR="${ROOT_DIR}/core/tags/third_party"
+TAGS_BUILD_ROOT="${TAGS_THIRD_PARTY_DIR}/build"
+TAGS_PREBUILT_ROOT="${TAGS_THIRD_PARTY_DIR}/prebuilt"
 
 NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/27.1.12297006}"
 if [ ! -d "${NDK_DIR}" ]; then
@@ -30,7 +36,16 @@ if [ ! -d "${TOOLCHAIN}" ]; then
   exit 1
 fi
 
-mkdir -p "${BUILD_ROOT}" "${PREBUILT_ROOT}"
+CMAKE_BIN="${ANDROID_HOME:-}/cmake/3.22.1/bin/cmake"
+if [ ! -x "${CMAKE_BIN}" ]; then
+  CMAKE_BIN="$(command -v cmake || true)"
+fi
+if [ -z "${CMAKE_BIN}" ] || [ ! -x "${CMAKE_BIN}" ]; then
+  echo "ERROR: CMake not found." >&2
+  exit 1
+fi
+
+mkdir -p "${BUILD_ROOT}" "${PREBUILT_ROOT}" "${TAGS_BUILD_ROOT}" "${TAGS_PREBUILT_ROOT}"
 
 ARCHIVE_PATH="${BUILD_ROOT}/ffmpeg-${FFMPEG_VERSION}.tar.xz"
 SRC_DIR="${BUILD_ROOT}/ffmpeg-${FFMPEG_VERSION}"
@@ -45,7 +60,20 @@ if [ ! -d "${SRC_DIR}" ]; then
   tar -xf "${ARCHIVE_PATH}" -C "${BUILD_ROOT}"
 fi
 
-build_abi() {
+TAGLIB_ARCHIVE_PATH="${TAGS_BUILD_ROOT}/taglib-${TAGLIB_VERSION}.tar.gz"
+TAGLIB_SRC_DIR="${TAGS_BUILD_ROOT}/taglib-${TAGLIB_VERSION}"
+
+if [ ! -f "${TAGLIB_ARCHIVE_PATH}" ]; then
+  echo "Downloading TagLib ${TAGLIB_VERSION}..."
+  curl -fSL --retry 3 "${TAGLIB_URL}" -o "${TAGLIB_ARCHIVE_PATH}"
+fi
+
+if [ ! -d "${TAGLIB_SRC_DIR}" ]; then
+  echo "Extracting TagLib ${TAGLIB_VERSION}..."
+  tar -xzf "${TAGLIB_ARCHIVE_PATH}" -C "${TAGS_BUILD_ROOT}"
+fi
+
+build_ffmpeg_abi() {
   local ABI="$1"
   local TARGET_TRIPLE="$2"
   local ARCH="$3"
@@ -124,15 +152,48 @@ build_abi() {
   make -j"$(nproc)"
   make install
 
-  # Remove pkgconfig/share clutter, keeping only static archives and headers
   rm -rf "${PREFIX}/lib/pkgconfig" "${PREFIX}/share"
   popd >/dev/null
 }
 
-build_abi "arm64-v8a" "aarch64-linux-android" "aarch64" "armv8-a" "-O2 -fPIC" ""
-build_abi "armeabi-v7a" "armv7a-linux-androideabi" "arm" "armv7-a" "-O2 -fPIC -march=armv7-a -mfloat-abi=softfp" "--disable-asm"
+build_taglib_abi() {
+  local ABI="$1"
+  local PREFIX="${TAGS_PREBUILT_ROOT}/${ABI}"
+  local ABI_BUILD_DIR="${TAGS_BUILD_ROOT}/out-${ABI}"
 
-echo "Cleaning temporary FFmpeg build files..."
-rm -rf "${BUILD_ROOT}"
+  if [ -f "${PREFIX}/lib/libtag.a" ]; then
+    echo "Prebuilt TagLib already exists for ${ABI}, skipping."
+    return 0
+  fi
 
-echo "FFmpeg ${FFMPEG_VERSION} prebuilt libraries ready in ${PREBUILT_ROOT}"
+  rm -rf "${ABI_BUILD_DIR}" "${PREFIX}"
+  mkdir -p "${ABI_BUILD_DIR}" "${PREFIX}"
+
+  echo "Configuring TagLib ${TAGLIB_VERSION} for ${ABI}..."
+  "${CMAKE_BIN}" -S "${TAGLIB_SRC_DIR}" -B "${ABI_BUILD_DIR}" \
+    -DCMAKE_TOOLCHAIN_FILE="${NDK_DIR}/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="${ABI}" \
+    -DANDROID_PLATFORM="android-${API_LEVEL}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DWITH_ZLIB=ON \
+    -DBUILD_TESTS=OFF \
+    -DBUILD_EXAMPLES=OFF \
+    -DCMAKE_INSTALL_PREFIX="${PREFIX}"
+
+  "${CMAKE_BIN}" --build "${ABI_BUILD_DIR}" --parallel "$(nproc)"
+  "${CMAKE_BIN}" --install "${ABI_BUILD_DIR}"
+  rm -rf "${PREFIX}/lib/pkgconfig" "${PREFIX}/bin"
+}
+
+build_ffmpeg_abi "arm64-v8a" "aarch64-linux-android" "aarch64" "armv8-a" "-O2 -fPIC" ""
+build_ffmpeg_abi "armeabi-v7a" "armv7a-linux-androideabi" "arm" "armv7-a" "-O2 -fPIC -march=armv7-a -mfloat-abi=softfp" "--disable-asm"
+
+build_taglib_abi "arm64-v8a"
+build_taglib_abi "armeabi-v7a"
+
+echo "Cleaning temporary native dependency build files..."
+rm -rf "${BUILD_ROOT}" "${TAGS_BUILD_ROOT}"
+
+echo "Prebuilt FFmpeg (${PREBUILT_ROOT}) and TagLib (${TAGS_PREBUILT_ROOT}) ready."

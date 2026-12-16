@@ -13,6 +13,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
+import com.haudio.core.audioengine.CueSheetParser
 import com.haudio.core.model.AudioTrack
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -87,7 +88,9 @@ internal class AndroidMediaSourceReader @Inject constructor(
                     continue
                 }
 
-                val format = AudioFormatMetadataParser.normalizeFormat(fileNameForFormat, mimeType)
+                val initialFormat = AudioFormatMetadataParser.normalizeFormat(fileNameForFormat, mimeType)
+                val headerInfo = extractHeaderInfo(contentUri, initialFormat)
+                val format = headerInfo.detectedFormat ?: initialFormat
                 val rawTitle = cursor.getStringOrEmpty(titleCol)
                 val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Track $mediaId" }
                 val rawTrackNum = cursor.getIntOrZero(trackCol)
@@ -100,7 +103,7 @@ internal class AndroidMediaSourceReader @Inject constructor(
 
                 val rawBitrateBps = cursor.getIntOrZero(bitrateCol)
                 val mediaStoreBitrateKbps = if (rawBitrateBps > 0) rawBitrateBps / 1000 else 0
-                val headerInfo = extractHeaderInfo(contentUri, format)
+                val headerInfoSnapshot = headerInfo
                 val technical = extractTechnicalInfo(contentUri)
 
                 val durationMs = cursor.getLongOrZero(durationCol)
@@ -111,11 +114,11 @@ internal class AndroidMediaSourceReader @Inject constructor(
                     .takeIf { it > 0 }
                     ?: technical.bitrateKbps
 
-                val sampleRateHz = headerInfo.sampleRateHz
+                val sampleRateHz = headerInfoSnapshot.sampleRateHz
                     .takeIf { it > 0 }
                     ?: technical.sampleRateHz
 
-                val bitDepth = headerInfo.bitDepth
+                val bitDepth = headerInfoSnapshot.bitDepth
                     .takeIf { it > 0 }
                     ?: technical.bitDepth
 
@@ -171,6 +174,9 @@ internal class AndroidMediaSourceReader @Inject constructor(
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED,
             )
 
+            val dirAudioTracks = mutableListOf<Pair<String, AudioTrack>>()
+            val dirCueUris = mutableListOf<Uri>()
+
             runCatching {
                 context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
                     val docIdCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
@@ -189,12 +195,17 @@ internal class AndroidMediaSourceReader @Inject constructor(
                             continue
                         }
 
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(parsedTreeUri, docId)
+                        if (displayName.endsWith(".cue", ignoreCase = true)) {
+                            dirCueUris += docUri
+                            continue
+                        }
+
                         if (!AudioFormatMetadataParser.isSupportedAudioFile(displayName, mimeType)) {
                             continue
                         }
 
-                        val docUri = DocumentsContract.buildDocumentUriUsingTree(parsedTreeUri, docId)
-                        tracks += buildSafTrack(
+                        val built = buildSafTrack(
                             docUri = docUri,
                             docId = docId,
                             displayName = displayName,
@@ -202,7 +213,31 @@ internal class AndroidMediaSourceReader @Inject constructor(
                             sizeBytes = cursor.getLongOrZero(sizeCol),
                             lastModifiedMs = cursor.getLongOrZero(modifiedCol),
                         )
+                        dirAudioTracks += displayName to built
                     }
+                }
+            }
+
+            if (dirCueUris.isEmpty()) {
+                tracks += dirAudioTracks.map { it.second }
+            } else {
+                val expandedTrackIds = mutableSetOf<String>()
+                dirCueUris.forEach { cueUri ->
+                    val rawCue = runCatching {
+                        context.contentResolver.openInputStream(cueUri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull() ?: return@forEach
+                    val cueSheet = CueSheetParser.parse(rawCue)
+                    val referencedFile = cueSheet.tracks.firstOrNull()?.fileName.orEmpty()
+                    val matchedBase = dirAudioTracks.firstOrNull { (name, _) ->
+                        referencedFile.isNotBlank() && name.equals(referencedFile, ignoreCase = true)
+                    }?.second ?: dirAudioTracks.firstOrNull()?.second
+                    if (matchedBase != null && cueSheet.tracks.isNotEmpty()) {
+                        expandedTrackIds += matchedBase.id
+                        tracks += CueSheetParser.expandTrackWithCue(matchedBase, cueSheet)
+                    }
+                }
+                dirAudioTracks.forEach { (_, t) ->
+                    if (t.id !in expandedTrackIds) tracks += t
                 }
             }
         }
@@ -218,8 +253,9 @@ internal class AndroidMediaSourceReader @Inject constructor(
         sizeBytes: Long,
         lastModifiedMs: Long,
     ): AudioTrack {
-        val format = AudioFormatMetadataParser.normalizeFormat(displayName, mimeType)
-        val headerInfo = extractHeaderInfo(docUri, format)
+        val initialFormat = AudioFormatMetadataParser.normalizeFormat(displayName, mimeType)
+        val headerInfo = extractHeaderInfo(docUri, initialFormat)
+        val format = headerInfo.detectedFormat ?: initialFormat
         val technical = extractTechnicalInfo(docUri)
         val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { displayName }
         val pseudoPath = resolveSafDisplayPath(docId, displayName)
@@ -332,6 +368,12 @@ internal class AndroidMediaSourceReader @Inject constructor(
                     }
                     if (bitrateKbps == 0 && trackFormat.containsKey(MediaFormat.KEY_BIT_RATE)) {
                         bitrateKbps = trackFormat.getInteger(MediaFormat.KEY_BIT_RATE) / 1000
+                    }
+                    if (bitDepth == 0 &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        trackFormat.containsKey(MediaFormat.KEY_BITS_PER_SAMPLE)
+                    ) {
+                        bitDepth = trackFormat.getInteger(MediaFormat.KEY_BITS_PER_SAMPLE)
                     }
                     if (bitDepth == 0 && trackFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                         val encoding = trackFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)

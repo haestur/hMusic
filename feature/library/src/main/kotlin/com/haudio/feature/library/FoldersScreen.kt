@@ -57,10 +57,15 @@ import com.haudio.core.model.AudioTrack
 public fun FoldersRoute(
     modifier: Modifier = Modifier,
     topContentPadding: PaddingValues = PaddingValues(),
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var trackForContextMenu by remember { mutableStateOf<AudioTrack?>(null) }
+    var trackForPlaylistDialog by remember { mutableStateOf<AudioTrack?>(null) }
 
     val openDocumentTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -90,11 +95,43 @@ public fun FoldersRoute(
         onPlayTrack = { track, queue ->
             viewModel.onIntent(LibraryUiIntent.PlayTrack(track = track, queue = queue))
         },
+        onLongPressTrack = { trackForContextMenu = it },
         onAddFolderClick = { openDocumentTreeLauncher.launch(null) },
         onRemoveSafFolder = { uri -> viewModel.onIntent(LibraryUiIntent.RemoveSafFolder(uri)) },
         topContentPadding = topContentPadding,
         modifier = modifier,
     )
+
+    val contextTrack = trackForContextMenu
+    if (contextTrack != null) {
+        TrackContextMenuSheet(
+            track = contextTrack,
+            onDismiss = { trackForContextMenu = null },
+            onAnalyzeTrack = onAnalyzeTrack,
+            onEditTags = onEditTags,
+            onShowSignalPath = onShowSignalPath,
+            onPlayNext = { viewModel.onIntent(LibraryUiIntent.PlayNext(it)) },
+            onAddToQueue = { viewModel.onIntent(LibraryUiIntent.AddToQueue(it)) },
+            onAddToPlaylist = { trackForPlaylistDialog = it },
+        )
+    }
+
+    val pendingTrack = trackForPlaylistDialog
+    if (pendingTrack != null) {
+        AddToPlaylistDialog(
+            track = pendingTrack,
+            playlists = state.playlists,
+            onAddTrack = { playlistId ->
+                viewModel.onIntent(LibraryUiIntent.AddTrackToPlaylist(playlistId, pendingTrack.id))
+                trackForPlaylistDialog = null
+            },
+            onCreateAndAdd = { newName ->
+                viewModel.onIntent(LibraryUiIntent.CreatePlaylist(newName))
+                trackForPlaylistDialog = null
+            },
+            onDismiss = { trackForPlaylistDialog = null },
+        )
+    }
 }
 
 @Composable
@@ -106,6 +143,7 @@ public fun FoldersScreen(
     onRemoveSafFolder: (String) -> Unit,
     modifier: Modifier = Modifier,
     topContentPadding: PaddingValues = PaddingValues(),
+    onLongPressTrack: (AudioTrack) -> Unit = {},
 ) {
     var expandedFolderId by remember { mutableStateOf<String?>(null) }
     val bottomOverlayPadding = topContentPadding.calculateBottomPadding()
@@ -167,6 +205,7 @@ public fun FoldersScreen(
                             expandedFolderId = if (expanded) null else folder.id
                         },
                         onTrackClick = { track -> onPlayTrack(track, folderTracks) },
+                        onTrackLongClick = onLongPressTrack,
                         onRemoveClick = if (folder.isSafTree) {
                             { onRemoveSafFolder(folder.uri) }
                         } else {
@@ -198,6 +237,7 @@ private fun FolderCardItem(
     tracks: List<AudioTrack>,
     onToggleExpand: () -> Unit,
     onTrackClick: (AudioTrack) -> Unit,
+    onTrackLongClick: (AudioTrack) -> Unit,
     onRemoveClick: (() -> Unit)?,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -285,6 +325,7 @@ private fun FolderCardItem(
                         TrackListItem(
                             track = track,
                             onClick = { onTrackClick(track) },
+                            onLongClick = { onTrackLongClick(track) },
                         )
                     }
                 }

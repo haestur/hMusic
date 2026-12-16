@@ -1,8 +1,12 @@
 package com.haudio.feature.dsp
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,26 +23,32 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,15 +62,22 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.haudio.core.designsystem.components.HAudioGlassScaffold
 import com.haudio.core.designsystem.components.HAudioGlassSurface
 import com.haudio.core.designsystem.components.HAudioTopBar
+import com.haudio.core.designsystem.components.haudioConstrainedContentWidth
+import com.haudio.core.designsystem.theme.HAudioShapeTokens
+import com.haudio.core.model.DeviceEqProfile
 import com.haudio.core.model.DspSettings
+import com.haudio.core.model.EqFilterType
 import com.haudio.core.model.EqPreset
+import com.haudio.core.model.PeqBand
 import kotlinx.collections.immutable.ImmutableList
 import java.util.Locale
 import kotlin.math.abs
@@ -73,9 +90,29 @@ public fun EqualizerRoute(
     viewModel: EqualizerViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    val autoEqLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val content = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (!content.isNullOrBlank()) {
+                viewModel.onIntent(EqualizerUiIntent.ImportAutoEqText(content))
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.onIntent(EqualizerUiIntent.RefreshOutputRoute)
+    }
+
     EqualizerScreen(
         state = state,
         onIntent = viewModel::onIntent,
+        onImportAutoEqClick = { autoEqLauncher.launch(arrayOf("text/plain", "*/*")) },
         onBackClick = onBackClick,
         modifier = modifier,
     )
@@ -87,10 +124,10 @@ public fun EqualizerScreen(
     onIntent: (EqualizerUiIntent) -> Unit,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onImportAutoEqClick: () -> Unit = {},
 ) {
-    Scaffold(
+    HAudioGlassScaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             HAudioTopBar(
                 title = "Эквалайзер и DSP",
@@ -103,59 +140,137 @@ public fun EqualizerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { onIntent(EqualizerUiIntent.ResetToFlat) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.RestartAlt,
-                            contentDescription = "Сбросить в Flat",
+                    if (state.selectedTab == EqualizerTab.GEQ) {
+                        IconButton(onClick = { onIntent(EqualizerUiIntent.ResetToFlat) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.RestartAlt,
+                                contentDescription = "Сбросить в Flat",
+                            )
+                        }
+                        Switch(
+                            checked = state.settings.eqEnabled,
+                            onCheckedChange = { onIntent(EqualizerUiIntent.SetEqEnabled(it)) },
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                    } else if (state.selectedTab == EqualizerTab.PEQ) {
+                        Switch(
+                            checked = state.settings.peqEnabled,
+                            onCheckedChange = { onIntent(EqualizerUiIntent.SetPeqEnabled(it)) },
+                            modifier = Modifier.padding(end = 12.dp),
                         )
                     }
-                    Switch(
-                        checked = state.settings.eqEnabled,
-                        onCheckedChange = { onIntent(EqualizerUiIntent.SetEqEnabled(it)) },
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
                 },
             )
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            FrequencyResponseCard(
-                bandGainsDb = state.settings.bandGainsDb,
-                eqEnabled = state.settings.eqEnabled,
-                activePresetName = state.settings.activePresetName,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .haudioConstrainedContentWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 24.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TabRow(selectedTabIndex = state.selectedTab.ordinal) {
+                    Tab(
+                        selected = state.selectedTab == EqualizerTab.GEQ,
+                        onClick = { onIntent(EqualizerUiIntent.SelectTab(EqualizerTab.GEQ)) },
+                        text = { Text("GEQ 20") },
+                    )
+                    Tab(
+                        selected = state.selectedTab == EqualizerTab.PEQ,
+                        onClick = { onIntent(EqualizerUiIntent.SelectTab(EqualizerTab.PEQ)) },
+                        text = { Text("PEQ (${state.settings.peqBands.size})") },
+                    )
+                    Tab(
+                        selected = state.selectedTab == EqualizerTab.EFFECTS,
+                        onClick = { onIntent(EqualizerUiIntent.SelectTab(EqualizerTab.EFFECTS)) },
+                        text = { Text("Эффекты") },
+                    )
+                }
 
-            PresetSelectorCard(
-                presets = state.presets,
-                activePresetName = state.settings.activePresetName,
-                onSelectPreset = { onIntent(EqualizerUiIntent.SelectPreset(it)) },
-                onSaveClick = { onIntent(EqualizerUiIntent.OpenSavePresetDialog) },
-                onRequestDelete = { onIntent(EqualizerUiIntent.RequestDeletePreset(it)) },
-            )
+                when (state.selectedTab) {
+                    EqualizerTab.GEQ -> {
+                        FrequencyResponseCard(
+                            bandGainsDb = state.settings.bandGainsDb,
+                            eqEnabled = state.settings.eqEnabled,
+                            activePresetName = state.settings.activePresetName,
+                        )
 
-            GraphicBandsCard(
-                bandGainsDb = state.settings.bandGainsDb,
-                eqEnabled = state.settings.eqEnabled,
-                onBandChange = { index, gain ->
-                    onIntent(EqualizerUiIntent.SetBandGain(index, gain))
-                },
-            )
+                        PresetSelectorCard(
+                            presets = state.presets,
+                            activePresetName = state.settings.activePresetName,
+                            onSelectPreset = { onIntent(EqualizerUiIntent.SelectPreset(it)) },
+                            onSaveClick = { onIntent(EqualizerUiIntent.OpenSavePresetDialog) },
+                            onRequestDelete = { onIntent(EqualizerUiIntent.RequestDeletePreset(it)) },
+                        )
 
-            AdditionalDspCard(
-                preampDb = state.settings.preampDb,
-                limiterEnabled = state.settings.limiterEnabled,
-                balance = state.settings.balance,
-                onPreampChange = { onIntent(EqualizerUiIntent.SetPreamp(it)) },
-                onLimiterChange = { onIntent(EqualizerUiIntent.SetLimiterEnabled(it)) },
-                onBalanceChange = { onIntent(EqualizerUiIntent.SetBalance(it)) },
-            )
+                        GraphicBandsCard(
+                            bandGainsDb = state.settings.bandGainsDb,
+                            eqEnabled = state.settings.eqEnabled,
+                            onBandChange = { index, gain ->
+                                onIntent(EqualizerUiIntent.SetBandGain(index, gain))
+                            },
+                        )
+
+                        AdditionalDspCard(
+                            preampDb = state.settings.preampDb,
+                            limiterEnabled = state.settings.limiterEnabled,
+                            balance = state.settings.balance,
+                            onPreampChange = { onIntent(EqualizerUiIntent.SetPreamp(it)) },
+                            onLimiterChange = { onIntent(EqualizerUiIntent.SetLimiterEnabled(it)) },
+                            onBalanceChange = { onIntent(EqualizerUiIntent.SetBalance(it)) },
+                        )
+                    }
+
+                    EqualizerTab.PEQ -> {
+                        ParametricEqSection(
+                            peqEnabled = state.settings.peqEnabled,
+                            bands = state.settings.peqBands,
+                            importMessage = state.autoEqImportMessage,
+                            onImportAutoEqClick = onImportAutoEqClick,
+                            onDismissMessage = { onIntent(EqualizerUiIntent.ClearImportMessage) },
+                            onAddBand = { onIntent(EqualizerUiIntent.AddPeqBand) },
+                            onRemoveBand = { onIntent(EqualizerUiIntent.RemovePeqBand(it)) },
+                            onUpdateBand = { idx, freq, gain, q, type, enabled ->
+                                onIntent(
+                                    EqualizerUiIntent.UpdatePeqBand(
+                                        index = idx,
+                                        frequencyHz = freq,
+                                        gainDb = gain,
+                                        qFactor = q,
+                                        filterType = type,
+                                        enabled = enabled,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+
+                    EqualizerTab.EFFECTS -> {
+                        EffectsAndBindingSection(
+                            settings = state.settings,
+                            activeRouteName = state.activeOutputRoute?.displayName ?: "Динамик",
+                            onCrossfeedToggle = { onIntent(EqualizerUiIntent.SetCrossfeedEnabled(it)) },
+                            onCrossfeedLevel = { onIntent(EqualizerUiIntent.SetCrossfeedLevel(it)) },
+                            onSpeedChange = { onIntent(EqualizerUiIntent.SetPlaybackSpeed(it)) },
+                            onPitchChange = { onIntent(EqualizerUiIntent.SetPitchSemitones(it)) },
+                            onResetSpeedPitch = { onIntent(EqualizerUiIntent.ResetSpeedAndPitch) },
+                            onBindDevice = { onIntent(EqualizerUiIntent.BindCurrentToActiveDevice) },
+                            onDeleteDeviceProfile = { onIntent(EqualizerUiIntent.DeleteDeviceProfile(it)) },
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -177,6 +292,342 @@ public fun EqualizerScreen(
 }
 
 @Composable
+private fun ParametricEqSection(
+    peqEnabled: Boolean,
+    bands: ImmutableList<PeqBand>,
+    importMessage: String?,
+    onImportAutoEqClick: () -> Unit,
+    onDismissMessage: () -> Unit,
+    onAddBand: () -> Unit,
+    onRemoveBand: (Int) -> Unit,
+    onUpdateBand: (Int, Float?, Float?, Float?, EqFilterType?, Boolean?) -> Unit,
+) {
+    HAudioGlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = HAudioShapeTokens.SectionCard,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Параметрический эквалайзер (до ${DspSettings.MAX_PEQ_BANDS} полос)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (peqEnabled) "Активен в 64-bit Float конвейере" else "Выключен (включите тумблер справа сверху)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onImportAutoEqClick,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("AutoEQ (.txt)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Button(
+                    onClick = onAddBand,
+                    enabled = bands.size < DspSettings.MAX_PEQ_BANDS,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Добавить полосу", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            if (!importMessage.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = importMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismissMessage) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                    }
+                }
+            }
+        }
+    }
+
+    if (bands.isEmpty()) {
+        HAudioGlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = HAudioShapeTokens.SectionCard,
+        ) {
+            Text(
+                text = "Нет полос PEQ. Нажмите «Добавить полосу» или импортируйте профиль AutoEQ (.txt).",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+    } else {
+        bands.forEachIndexed { index, band ->
+            PeqBandCard(
+                index = index,
+                band = band,
+                onUpdate = { freq, gain, q, type, enabled ->
+                    onUpdateBand(index, freq, gain, q, type, enabled)
+                },
+                onRemove = { onRemoveBand(index) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PeqBandCard(
+    index: Int,
+    band: PeqBand,
+    onUpdate: (Float?, Float?, Float?, EqFilterType?, Boolean?) -> Unit,
+    onRemove: () -> Unit,
+) {
+    HAudioGlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = HAudioShapeTokens.SectionCard,
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Полоса ${index + 1}: ${band.frequencyHz.roundToInt()} Hz • ${formatGainShort(band.gainDb)} dB • Q ${String.format(Locale.US, "%.2f", band.qFactor)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = band.enabled,
+                    onCheckedChange = { onUpdate(null, null, null, null, it) },
+                )
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить полосу")
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                EqFilterType.entries.forEach { type ->
+                    FilterChip(
+                        selected = band.filterType == type,
+                        onClick = { onUpdate(null, null, null, type, null) },
+                        label = {
+                            Text(
+                                text = when (type) {
+                                    EqFilterType.PEAKING -> "Peaking"
+                                    EqFilterType.LOW_SHELF -> "Low Shelf"
+                                    EqFilterType.HIGH_SHELF -> "High Shelf"
+                                    EqFilterType.LOW_PASS -> "Low Pass"
+                                    EqFilterType.HIGH_PASS -> "High Pass"
+                                },
+                            )
+                        },
+                    )
+                }
+            }
+
+            // Logarithmic slider position 0..1 for 20 Hz..20000 Hz feels far more musical
+            val logMin = kotlin.math.ln(DspSettings.MIN_PEQ_FREQ_HZ)
+            val logMax = kotlin.math.ln(DspSettings.MAX_PEQ_FREQ_HZ)
+            val freqFraction = ((kotlin.math.ln(band.frequencyHz.coerceAtLeast(20f)) - logMin) / (logMax - logMin))
+                .coerceIn(0f, 1f)
+            Slider(
+                value = freqFraction,
+                onValueChange = { frac ->
+                    val hz = kotlin.math.exp(logMin + frac * (logMax - logMin))
+                    onUpdate(hz, null, null, null, null)
+                },
+            )
+
+            if (band.filterType != EqFilterType.LOW_PASS && band.filterType != EqFilterType.HIGH_PASS) {
+                Slider(
+                    value = band.gainDb,
+                    onValueChange = { onUpdate(null, it, null, null, null) },
+                    valueRange = DspSettings.MIN_GAIN_DB..DspSettings.MAX_GAIN_DB,
+                )
+            }
+
+            Slider(
+                value = band.qFactor,
+                onValueChange = { onUpdate(null, null, it, null, null) },
+                valueRange = DspSettings.MIN_Q_FACTOR..DspSettings.MAX_Q_FACTOR,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EffectsAndBindingSection(
+    settings: DspSettings,
+    activeRouteName: String,
+    onCrossfeedToggle: (Boolean) -> Unit,
+    onCrossfeedLevel: (Float) -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onPitchChange: (Float) -> Unit,
+    onResetSpeedPitch: () -> Unit,
+    onBindDevice: () -> Unit,
+    onDeleteDeviceProfile: (String) -> Unit,
+) {
+    HAudioGlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = HAudioShapeTokens.SectionCard,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Bauer Crossfeed",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Естественная звуковая сцена для наушников (~700 Гц)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.crossfeedEnabled,
+                    onCheckedChange = onCrossfeedToggle,
+                )
+            }
+            Slider(
+                value = settings.crossfeedLevel,
+                onValueChange = onCrossfeedLevel,
+                enabled = settings.crossfeedEnabled,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Скорость: ${String.format(Locale.US, "%.2fx", settings.playbackSpeed)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                TextButton(onClick = onResetSpeedPitch) {
+                    Text("Сброс 1.0x")
+                }
+            }
+            Slider(
+                value = settings.playbackSpeed,
+                onValueChange = onSpeedChange,
+                valueRange = DspSettings.MIN_SPEED..DspSettings.MAX_SPEED,
+            )
+
+            Text(
+                text = "Тональность (Pitch): ${formatGainShort(settings.pitchSemitones)} ст.",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Slider(
+                value = settings.pitchSemitones,
+                onValueChange = onPitchChange,
+                valueRange = DspSettings.MIN_PITCH_SEMITONES..DspSettings.MAX_PITCH_SEMITONES,
+            )
+        }
+    }
+
+    HAudioGlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = HAudioShapeTokens.SectionCard,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Привязка пресетов к устройству",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Активный выход: $activeRouteName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Button(
+                onClick = onBindDevice,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Привязать текущие EQ/PEQ к этому выходу")
+            }
+
+            settings.deviceProfiles.forEach { profile: DeviceEqProfile ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = profile.deviceLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "GEQ: ${if (profile.eqEnabled) profile.activePresetName else "Выкл"} • PEQ: ${if (profile.peqEnabled) "${profile.peqBands.size} полос" else "Выкл"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { onDeleteDeviceProfile(profile.deviceKey) }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить привязку")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FrequencyResponseCard(
     bandGainsDb: ImmutableList<Float>,
     eqEnabled: Boolean,
@@ -192,7 +643,7 @@ private fun FrequencyResponseCard(
 
     HAudioGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = HAudioShapeTokens.SectionCard,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -314,7 +765,7 @@ private fun PresetSelectorCard(
 ) {
     HAudioGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = HAudioShapeTokens.SectionCard,
     ) {
         Column(
             modifier = Modifier.padding(vertical = 12.dp),
@@ -396,7 +847,7 @@ private fun GraphicBandsCard(
 ) {
     HAudioGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = HAudioShapeTokens.SectionCard,
     ) {
         Column(
             modifier = Modifier.padding(vertical = 14.dp),
@@ -529,7 +980,6 @@ private fun VerticalEqSlider(
                 (DspSettings.MAX_GAIN_DB - DspSettings.MIN_GAIN_DB))
             val thumbY = paddingVertical + normalized * usableHeight
 
-            // Full track
             drawLine(
                 color = trackColor,
                 start = Offset(centerX, paddingVertical),
@@ -538,7 +988,6 @@ private fun VerticalEqSlider(
                 cap = StrokeCap.Round,
             )
 
-            // Center tick (0 dB)
             drawLine(
                 color = trackColor,
                 start = Offset(centerX - 8.dp.toPx(), centerY),
@@ -547,7 +996,6 @@ private fun VerticalEqSlider(
                 cap = StrokeCap.Round,
             )
 
-            // Active fill from 0 dB center to thumb
             drawLine(
                 color = activeColor,
                 start = Offset(centerX, centerY),
@@ -556,7 +1004,6 @@ private fun VerticalEqSlider(
                 cap = StrokeCap.Round,
             )
 
-            // Thumb
             drawCircle(
                 color = thumbStrokeColor,
                 radius = 9.dp.toPx(),
@@ -582,7 +1029,7 @@ private fun AdditionalDspCard(
 ) {
     HAudioGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = HAudioShapeTokens.SectionCard,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -668,6 +1115,7 @@ private fun SavePresetDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = HAudioShapeTokens.DialogSheet,
         title = { Text("Сохранить пресет") },
         text = {
             OutlinedTextField(
@@ -701,6 +1149,7 @@ private fun DeletePresetDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = HAudioShapeTokens.DialogSheet,
         title = { Text("Удалить пресет?") },
         text = { Text("Пользовательский пресет «$presetName» будет удален.") },
         confirmButton = {

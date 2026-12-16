@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.room.Room
 import com.haudio.core.database.HAudioDatabase
 import com.haudio.core.database.dao.FolderDao
+import com.haudio.core.database.dao.NetworkSourceDao
 import com.haudio.core.database.dao.PlaylistDao
+import com.haudio.core.database.dao.RadioStationDao
 import com.haudio.core.database.dao.TrackDao
 import dagger.Module
 import dagger.Provides
@@ -25,7 +27,7 @@ public object DatabaseModule {
         context = context,
         klass = HAudioDatabase::class.java,
         name = "haudio.db",
-    ).build()
+    ).fallbackToDestructiveMigration().build()
 
     @Provides
     public fun provideTrackDao(database: HAudioDatabase): TrackDao = database.trackDao()
@@ -35,4 +37,12 @@ public object DatabaseModule {
 
     @Provides
     public fun provideFolderDao(database: HAudioDatabase): FolderDao = database.folderDao()
+
+    @Provides
+    public fun provideNetworkSourceDao(database: HAudioDatabase): NetworkSourceDao =
+        database.networkSourceDao()
+
+    @Provides
+    public fun provideRadioStationDao(database: HAudioDatabase): RadioStationDao =
+        database.radioStationDao()
 }

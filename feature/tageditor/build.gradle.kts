@@ -38,11 +38,13 @@ android {
 dependencies {
     implementation(projects.core.model)
     implementation(projects.core.tags)
+    implementation(projects.core.database)
     implementation(projects.core.designsystem)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.bundles.compose)
     implementation(libs.bundles.lifecycle)
+    implementation(libs.coil.compose)
     implementation(libs.kotlinx.collections.immutable)
 
     implementation(libs.hilt.android)

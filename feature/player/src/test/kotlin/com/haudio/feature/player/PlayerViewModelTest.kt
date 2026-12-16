@@ -10,6 +10,7 @@ import com.haudio.core.model.AudioTrack
 import com.haudio.core.model.PlaybackState
 import com.haudio.core.model.RepeatMode
 import com.haudio.core.model.SignalPath
+import com.haudio.core.model.SleepTimerState
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -33,6 +34,7 @@ class PlayerViewModelTest {
     private val testDispatcher = UnconfinedTestDispatcher()
     private val viewModelStore = ViewModelStore()
     private val playbackStateFlow = MutableStateFlow(PlaybackState())
+    private val sleepTimerStateFlow = MutableStateFlow(SleepTimerState())
     private val playbackController: PlaybackController = mockk(relaxed = true)
     private val audioEngineController: AudioEngineController = mockk(relaxed = true)
 
@@ -40,6 +42,7 @@ class PlayerViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         every { playbackController.state } returns playbackStateFlow
+        every { playbackController.sleepTimerState } returns sleepTimerStateFlow
         every { audioEngineController.currentSignalPath() } returns SignalPath(
             sourceDescription = "FLAC",
             dspStages = emptyList(),
@@ -101,6 +104,8 @@ class PlayerViewModelTest {
             viewModel.onIntent(PlayerUiIntent.CycleRepeatMode)
             viewModel.onIntent(PlayerUiIntent.PlayFromQueueIndex(0))
             viewModel.onIntent(PlayerUiIntent.RemoveFromQueue(0))
+            viewModel.onIntent(PlayerUiIntent.SetSleepTimer(900_000L))
+            viewModel.onIntent(PlayerUiIntent.SetSleepAfterCurrentTrack(true))
 
             verify(exactly = 1) { playbackController.playPause() }
             verify(exactly = 1) { playbackController.seekTo(60_000L) }
@@ -110,6 +115,8 @@ class PlayerViewModelTest {
             verify(exactly = 1) { playbackController.cycleRepeatMode() }
             verify(exactly = 1) { playbackController.playFromQueueIndex(0) }
             verify(exactly = 1) { playbackController.removeFromQueue(0) }
+            verify(exactly = 1) { playbackController.setSleepTimer(900_000L) }
+            verify(exactly = 1) { playbackController.setSleepAfterCurrentTrack(true) }
 
             cancelAndIgnoreRemainingEvents()
         }

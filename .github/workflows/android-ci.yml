@@ -49,12 +49,13 @@ jobs:
             "ndk;${{ env.NDK_VERSION }}" \
             "cmake;${{ env.CMAKE_VERSION }}"
 
-      - name: Cache Prebuilt Native Dependencies (FFmpeg)
+      - name: Cache Prebuilt Native Dependencies (FFmpeg & TagLib)
         id: cache-native
         uses: actions/cache@v6
         with:
           path: |
             core/audio-engine/third_party/prebuilt
+            core/tags/third_party/prebuilt
           key: ${{ runner.os }}-native-deps-${{ hashFiles('scripts/build_native_deps.sh') }}
 
       - name: Build Native Dependencies (if cache miss)

@@ -40,6 +40,7 @@ dependencies {
     implementation(projects.core.sourceApi)
     implementation(projects.core.audioEngine)
     implementation(projects.core.database)
+    implementation(projects.core.network)
     implementation(projects.core.designsystem)
 
     implementation(platform(libs.androidx.compose.bom))

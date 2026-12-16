@@ -156,6 +156,110 @@ void testTpdfInt16Quantization() {
     }
 }
 
+void testParametricEqFilterTypes() {
+    haudio::DspPipeline dsp;
+    dsp.setSampleRate(48000.0);
+    dsp.setEqEnabled(false);
+    dsp.setPeqEnabled(true);
+    dsp.setLimiterEnabled(false);
+    dsp.setPreampDb(0.0);
+    dsp.setBalance(0.0);
+
+    std::array<haudio::PeqBandConfig, haudio::DspPipeline::kPeqBandCount> bands{};
+    bands[0] = haudio::PeqBandConfig{100.0, 6.0, 0.707, haudio::EqFilterType::LowShelf, true};
+    bands[1] = haudio::PeqBandConfig{2000.0, 6.0, 1.41, haudio::EqFilterType::Peaking, true};
+    bands[2] = haudio::PeqBandConfig{4000.0, -6.0, 0.707, haudio::EqFilterType::HighShelf, true};
+    dsp.setPeqBands(bands.data(), bands.size());
+
+    auto measureGain = [&dsp](double testFreqHz) {
+        dsp.resetFilterStates();
+        constexpr std::size_t kFrames = 4096;
+        constexpr std::size_t kWarmup = 1024;
+        std::vector<double> in(kFrames * 2, 0.0);
+        std::vector<double> out(kFrames * 2, 0.0);
+        for (std::size_t i = 0; i < kFrames; ++i) {
+            const double p = 2.0 * std::numbers::pi * testFreqHz * static_cast<double>(i) / 48000.0;
+            const double s = 0.25 * std::sin(p);
+            in[i * 2] = s;
+            in[i * 2 + 1] = s;
+        }
+        dsp.processStereoDouble(in.data(), out.data(), kFrames);
+        double eIn = 0.0;
+        double eOut = 0.0;
+        for (std::size_t i = kWarmup; i < kFrames; ++i) {
+            eIn += in[i * 2] * in[i * 2];
+            eOut += out[i * 2] * out[i * 2];
+        }
+        return std::sqrt(eOut / eIn);
+    };
+
+    assert(measureGain(25.0) > 1.7);
+    assert(measureGain(2000.0) > 1.7);
+    assert(measureGain(14000.0) < 0.65);
+
+    std::array<haudio::PeqBandConfig, haudio::DspPipeline::kPeqBandCount> passBands{};
+    passBands[0] = haudio::PeqBandConfig{1000.0, 0.0, 0.707, haudio::EqFilterType::HighPass, true};
+    passBands[1] = haudio::PeqBandConfig{4000.0, 0.0, 0.707, haudio::EqFilterType::LowPass, true};
+    dsp.setPeqBands(passBands.data(), passBands.size());
+
+    assert(measureGain(100.0) < 0.15);
+    assert(measureGain(2000.0) > 0.85);
+    assert(measureGain(12000.0) < 0.2);
+}
+
+void testCrossfeedStereoBlend() {
+    haudio::DspPipeline dsp;
+    dsp.setSampleRate(48000.0);
+    dsp.setEqEnabled(false);
+    dsp.setPeqEnabled(false);
+    dsp.setLimiterEnabled(false);
+    dsp.setCrossfeedEnabled(true);
+    dsp.setCrossfeedLevel(0.65);
+
+    constexpr std::size_t kFrames = 2048;
+    std::vector<double> input(kFrames * 2, 0.0);
+    std::vector<double> output(kFrames * 2, 0.0);
+    for (std::size_t i = 0; i < kFrames; ++i) {
+        const double phase = 2.0 * std::numbers::pi * 250.0 * static_cast<double>(i) / 48000.0;
+        input[i * 2] = 0.5 * std::sin(phase);
+        input[i * 2 + 1] = 0.0;
+    }
+
+    dsp.processStereoDouble(input.data(), output.data(), kFrames);
+    double leftSq = 0.0;
+    double rightSq = 0.0;
+    for (std::size_t i = 512; i < kFrames; ++i) {
+        leftSq += output[i * 2] * output[i * 2];
+        rightSq += output[i * 2 + 1] * output[i * 2 + 1];
+    }
+    assert(rightSq > 0.02 * leftSq);
+    assert(leftSq > rightSq);
+}
+
+void testReplayGainAndInt24Quantization() {
+    haudio::DspPipeline dsp;
+    dsp.setSampleRate(48000.0);
+    dsp.setEqEnabled(false);
+    dsp.setPeqEnabled(false);
+    dsp.setLimiterEnabled(false);
+    dsp.setPreampDb(0.0);
+    dsp.setReplayGainDb(-6.0);
+    dsp.setBalance(0.0);
+
+    std::array<double, 4> in{0.8, -0.8, 0.4, -0.4};
+    std::array<double, 4> out{};
+    dsp.processStereoDouble(in.data(), out.data(), 2);
+    const double expectedGain = std::pow(10.0, -6.0 / 20.0);
+    assert(std::abs(out[0] - 0.8 * expectedGain) < 1e-6);
+    assert(std::abs(out[1] + 0.8 * expectedGain) < 1e-6);
+
+    uint64_t rng = 0xCAFEBABE12345678ULL;
+    assert(haudio::DspPipeline::quantizeInt24WithTpdf(2.0, rng) == 8388607);
+    assert(haudio::DspPipeline::quantizeInt24WithTpdf(-2.0, rng) == -8388608);
+    const int32_t mid24 = haudio::DspPipeline::quantizeInt24WithTpdf(0.5, rng);
+    assert(mid24 >= 4194290 && mid24 <= 4194320);
+}
+
 void testLockFreeRingBufferSpsc() {
     haudio::LockFreeRingBuffer<double> ring(6);
     assert(ring.capacity() == 8);
@@ -194,6 +298,9 @@ int main() {
     testSoftLimiterCeiling();
     testBalanceControls();
     testTpdfInt16Quantization();
+    testParametricEqFilterTypes();
+    testCrossfeedStereoBlend();
+    testReplayGainAndInt24Quantization();
     testLockFreeRingBufferSpsc();
     std::cout << "All hAudio C++20 DSP unit tests passed.\n";
     return 0;

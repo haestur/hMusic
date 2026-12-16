@@ -9,11 +9,14 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,13 +24,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -80,11 +87,15 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.haudio.core.designsystem.components.HAudioGlassSurface
+import com.haudio.core.designsystem.components.computeAdaptiveSpec
 import com.haudio.core.designsystem.components.pressBounce
+import com.haudio.core.designsystem.theme.HAudioShapeTokens
 import com.haudio.core.designsystem.theme.LocalVisualStyle
+import com.haudio.core.model.AudioFormatFormatter
 import com.haudio.core.model.AudioTrack
 import com.haudio.core.model.PlaybackState
 import com.haudio.core.model.RepeatMode
+import com.haudio.core.model.SleepTimerState
 import com.haudio.core.model.VisualStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -96,6 +107,7 @@ public fun PlayerRoute(
     onCollapseClick: () -> Unit,
     modifier: Modifier = Modifier,
     onEqualizerClick: () -> Unit = {},
+    onSignalPathClick: (AudioTrack) -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -104,6 +116,7 @@ public fun PlayerRoute(
         onIntent = viewModel::onIntent,
         onCollapseClick = onCollapseClick,
         onEqualizerClick = onEqualizerClick,
+        onSignalPathClick = onSignalPathClick,
         modifier = modifier,
     )
 }
@@ -116,11 +129,13 @@ public fun PlayerScreen(
     onCollapseClick: () -> Unit,
     modifier: Modifier = Modifier,
     onEqualizerClick: () -> Unit = {},
+    onSignalPathClick: (AudioTrack) -> Unit = {},
 ) {
     val playback = state.playbackState
     val track = playback.currentTrack
     val defaultAccent = MaterialTheme.colorScheme.primaryContainer
     var extractedColor by remember(track?.id) { mutableStateOf(defaultAccent) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
     val animatedAccent by animateColorAsState(
         targetValue = extractedColor,
         animationSpec = tween(durationMillis = 600),
@@ -173,6 +188,17 @@ public fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
             )
             Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+                IconButton(onClick = { showSleepTimerSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = "Таймер сна",
+                        tint = if (state.sleepTimerState.isActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            LocalContentColor.current
+                        },
+                    )
+                }
                 IconButton(onClick = onEqualizerClick) {
                     Icon(
                         imageVector = Icons.Rounded.Equalizer,
@@ -203,98 +229,224 @@ public fun PlayerScreen(
                 )
             }
         } else {
-            Spacer(modifier = Modifier.weight(0.4f))
-
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth(0.86f)
-                    .aspectRatio(1f)
-                    .align(Alignment.CenterHorizontally)
-                    .shadow(elevation = 16.dp, shape = RoundedCornerShape(28.dp))
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .windowInsetsPadding(WindowInsets.displayCutout),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    modifier = Modifier.size(72.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                val adaptiveSpec = computeAdaptiveSpec(
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
                 )
-                if (!track.albumArtUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(track.albumArtUri)
-                            .allowHardware(false)
-                            .build(),
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        onSuccess = { success ->
-                            coroutineScope.launch {
-                                val color = extractPaletteColor(
-                                    bitmap = success.result.image.toBitmap(),
-                                    fallback = defaultAccent,
+                val artworkSizeLimit = (maxHeight * 0.72f).coerceIn(140.dp, 340.dp)
+
+                if (adaptiveSpec.useTwoPanePlayer) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(0.44f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(artworkSizeLimit)
+                                    .shadow(elevation = 16.dp, shape = RoundedCornerShape(24.dp))
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(64.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                extractedColor = color
+                                if (!track.albumArtUri.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(track.albumArtUri)
+                                            .allowHardware(false)
+                                            .build(),
+                                        contentDescription = track.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onSuccess = { success ->
+                                            coroutineScope.launch {
+                                                val color = extractPaletteColor(
+                                                    bitmap = success.result.image.toBitmap(),
+                                                    fallback = defaultAccent,
+                                                )
+                                                extractedColor = color
+                                            }
+                                        },
+                                    )
+                                }
                             }
-                        },
-                    )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(0.56f),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${track.artist} • ${track.album}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+
+                            val qualityText = buildFullQualityBadge(track)
+                            if (qualityText.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Surface(
+                                    onClick = { onSignalPathClick(track) },
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                                    shape = HAudioShapeTokens.FormatBadge,
+                                ) {
+                                    Text(
+                                        text = qualityText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            PlayerSeekBar(
+                                positionMs = playback.positionMs,
+                                durationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                                onSeekTo = { position -> onIntent(PlayerUiIntent.SeekTo(position)) },
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            PlayerTransportControls(
+                                playbackState = playback,
+                                onIntent = onIntent,
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Spacer(modifier = Modifier.weight(0.4f))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .aspectRatio(1f)
+                                .align(Alignment.CenterHorizontally)
+                                .shadow(elevation = 16.dp, shape = RoundedCornerShape(28.dp))
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                modifier = Modifier.size(72.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (!track.albumArtUri.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(track.albumArtUri)
+                                        .allowHardware(false)
+                                        .build(),
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onSuccess = { success ->
+                                        coroutineScope.launch {
+                                            val color = extractPaletteColor(
+                                                bitmap = success.result.image.toBitmap(),
+                                                fallback = defaultAccent,
+                                            )
+                                            extractedColor = color
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.weight(0.5f))
+
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${track.artist} • ${track.album}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+
+                        val qualityText = buildFullQualityBadge(track)
+                        if (qualityText.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                onClick = { onSignalPathClick(track) },
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                                shape = HAudioShapeTokens.FormatBadge,
+                            ) {
+                                Text(
+                                    text = qualityText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        PlayerSeekBar(
+                            positionMs = playback.positionMs,
+                            durationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                            onSeekTo = { position -> onIntent(PlayerUiIntent.SeekTo(position)) },
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        PlayerTransportControls(
+                            playbackState = playback,
+                            onIntent = onIntent,
+                        )
+
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
                 }
             }
-
-            Spacer(modifier = Modifier.weight(0.5f))
-
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${track.artist} • ${track.album}",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-
-            val qualityText = buildFullQualityBadge(track)
-            if (qualityText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Text(
-                        text = qualityText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            PlayerSeekBar(
-                positionMs = playback.positionMs,
-                durationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                onSeekTo = { position -> onIntent(PlayerUiIntent.SeekTo(position)) },
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            PlayerTransportControls(
-                playbackState = playback,
-                onIntent = onIntent,
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 
@@ -303,6 +455,7 @@ public fun PlayerScreen(
         ModalBottomSheet(
             onDismissRequest = { onIntent(PlayerUiIntent.SetQueueSheetVisible(false)) },
             sheetState = sheetState,
+            shape = HAudioShapeTokens.DialogSheet,
         ) {
             QueueBottomSheetContent(
                 queue = playback.queue,
@@ -310,6 +463,112 @@ public fun PlayerScreen(
                 onItemClick = { index -> onIntent(PlayerUiIntent.PlayFromQueueIndex(index)) },
                 onRemoveClick = { index -> onIntent(PlayerUiIntent.RemoveFromQueue(index)) },
             )
+        }
+    }
+
+    if (showSleepTimerSheet) {
+        val sleepSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSleepTimerSheet = false },
+            sheetState = sleepSheetState,
+            shape = HAudioShapeTokens.DialogSheet,
+        ) {
+            SleepTimerBottomSheetContent(
+                sleepTimerState = state.sleepTimerState,
+                onSelectMinutes = { minutes ->
+                    onIntent(PlayerUiIntent.SetSleepTimer(minutes * 60_000L))
+                    showSleepTimerSheet = false
+                },
+                onSelectEndOfTrack = {
+                    onIntent(PlayerUiIntent.SetSleepAfterCurrentTrack(true))
+                    showSleepTimerSheet = false
+                },
+                onCancelTimer = {
+                    onIntent(PlayerUiIntent.SetSleepTimer(null))
+                    showSleepTimerSheet = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerBottomSheetContent(
+    sleepTimerState: SleepTimerState,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectEndOfTrack: () -> Unit,
+    onCancelTimer: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Таймер сна",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        val statusLabel = when {
+            sleepTimerState.stopAfterCurrentTrack -> "Пауза после завершения текущего трека"
+            sleepTimerState.remainingMs > 0L -> "Осталось: ${formatPlaybackTime(sleepTimerState.remainingMs)}"
+            else -> "Таймер отключен"
+        }
+        Text(
+            text = statusLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (sleepTimerState.isActive) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        listOf(15, 30, 45, 60).forEach { minutes ->
+            Surface(
+                onClick = { onSelectMinutes(minutes) },
+                shape = HAudioShapeTokens.ListRow,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "$minutes минут",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+        }
+        Surface(
+            onClick = onSelectEndOfTrack,
+            shape = HAudioShapeTokens.ListRow,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "После текущего трека",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+        if (sleepTimerState.isActive) {
+            Surface(
+                onClick = onCancelTimer,
+                shape = HAudioShapeTokens.ListRow,
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Выключить таймер",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
         }
     }
 }
@@ -532,13 +791,15 @@ public fun MiniPlayerBar(
     var extractedArtworkColor by remember(track.id) { mutableStateOf<Color?>(null) }
     val effectiveGlassTint = extractedArtworkColor?.let { lerp(defaultTint, it, 0.30f) } ?: defaultTint
 
-    val shape = if (isGlass) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp)
+    val shape = if (isGlass) RoundedCornerShape(24.dp) else HAudioShapeTokens.MiniPlayer
     val outerModifier = if (isGlass) {
         modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
     } else {
-        modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     }
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -573,7 +834,7 @@ public fun MiniPlayerBar(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(HAudioShapeTokens.Artwork)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -657,24 +918,8 @@ private suspend fun extractPaletteColor(
     if (rgb != null) Color(rgb) else fallback
 }
 
-private fun buildFullQualityBadge(track: AudioTrack): String {
-    val parts = mutableListOf<String>()
-    if (track.format.isNotBlank()) parts += track.format
-    if (track.bitDepth > 0 && track.sampleRateHz > 0) {
-        val khz = if (track.sampleRateHz % 1000 == 0) {
-            "${track.sampleRateHz / 1000} kHz"
-        } else {
-            String.format(Locale.US, "%.1f kHz", track.sampleRateHz / 1000.0)
-        }
-        parts += "${track.bitDepth}-bit / $khz"
-    } else if (track.sampleRateHz > 0) {
-        parts += "${track.sampleRateHz} Hz"
-    }
-    if (track.bitrateKbps > 0) {
-        parts += "${track.bitrateKbps} kbps"
-    }
-    return parts.joinToString(" • ")
-}
+private fun buildFullQualityBadge(track: AudioTrack): String =
+    AudioFormatFormatter.formatTrackQualityBadge(track = track, includeBitrate = true)
 
 public fun formatPlaybackTime(durationMs: Long): String {
     val totalSec = (durationMs / 1000L).coerceAtLeast(0L)

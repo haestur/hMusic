@@ -33,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,8 +45,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.haudio.core.designsystem.components.HAudioGlassScaffold
 import com.haudio.core.designsystem.components.HAudioGlassSurface
 import com.haudio.core.designsystem.components.HAudioTopBar
+import com.haudio.core.designsystem.components.haudioConstrainedContentWidth
+import com.haudio.core.designsystem.theme.HAudioShapeTokens
 import com.haudio.core.designsystem.theme.previewSwatchColor
 import com.haudio.core.model.AccentPalette
 import com.haudio.core.model.AudioOutputMode
@@ -90,9 +94,8 @@ public fun SettingsScreen(
 ) {
     val prefs = state.preferences
 
-    Scaffold(
+    HAudioGlassScaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             HAudioTopBar(
                 title = "Настройки",
@@ -115,6 +118,7 @@ public fun SettingsScreen(
                 top = innerPadding.calculateTopPadding() + 12.dp,
                 bottom = innerPadding.calculateBottomPadding() + 24.dp,
             ),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "appearance") {
@@ -328,6 +332,23 @@ public fun SettingsScreen(
                         onCheckedChange = { onIntent(SettingsUiIntent.SetGaplessPlayback(it)) },
                     )
 
+                    SettingLabel(
+                        text = if (prefs.crossfadeMs <= 0) {
+                            "Crossfade: Выкл"
+                        } else {
+                            "Crossfade: ${prefs.crossfadeMs / 1000} с"
+                        },
+                    )
+                    Slider(
+                        value = prefs.crossfadeMs.toFloat(),
+                        onValueChange = { raw ->
+                            val snapped = (raw / 1000f).toInt() * 1000
+                            onIntent(SettingsUiIntent.SetCrossfadeMs(snapped))
+                        },
+                        valueRange = 0f..UserPreferences.MAX_CROSSFADE_MS.toFloat(),
+                        steps = 11,
+                    )
+
                     SettingLabel(text = "ReplayGain")
                     val rgModes = ReplayGainMode.entries
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -342,12 +363,24 @@ public fun SettingsScreen(
                                             ReplayGainMode.OFF -> "Выкл"
                                             ReplayGainMode.TRACK -> "Трек"
                                             ReplayGainMode.ALBUM -> "Альбом"
+                                            ReplayGainMode.AUTO -> "Авто"
                                         },
                                         maxLines = 1,
                                     )
                                 },
                             )
                         }
+                    }
+
+                    if (prefs.replayGainMode != ReplayGainMode.OFF) {
+                        SettingLabel(
+                            text = "ReplayGain Preamp (без тега): ${String.format(java.util.Locale.US, "%+.1f дБ", prefs.replayGainPreampDb)}",
+                        )
+                        Slider(
+                            value = prefs.replayGainPreampDb,
+                            onValueChange = { onIntent(SettingsUiIntent.SetReplayGainPreampDb(it)) },
+                            valueRange = -12f..12f,
+                        )
                     }
                 }
             }
@@ -383,8 +416,10 @@ private fun SettingsSectionCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     HAudioGlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .haudioConstrainedContentWidth(),
+        shape = HAudioShapeTokens.SectionCard,
     ) {
         Column(
             modifier = Modifier

@@ -33,4 +33,8 @@ public interface UserPreferencesRepository {
     public suspend fun setGaplessPlayback(enabled: Boolean)
 
     public suspend fun setReplayGainMode(mode: ReplayGainMode)
+
+    public suspend fun setCrossfadeMs(crossfadeMs: Int)
+
+    public suspend fun setReplayGainPreampDb(preampDb: Float)
 }

@@ -35,6 +35,7 @@ add_library(
     decoder/FFmpegDecoder.cpp
     dsp/DspPipeline.cpp
     engine/OboeAudioEngine.cpp
+    engine/UsbAudioOutput.cpp
     jni/audio_engine_jni.cpp
 )
 

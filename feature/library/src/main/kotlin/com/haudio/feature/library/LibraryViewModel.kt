@@ -77,6 +77,9 @@ public sealed interface LibraryUiIntent {
         public val queue: List<AudioTrack>,
     ) : LibraryUiIntent
 
+    public data class PlayNext(public val track: AudioTrack) : LibraryUiIntent
+    public data class AddToQueue(public val track: AudioTrack) : LibraryUiIntent
+
     public data class AddSafFolder(
         public val uri: String,
         public val name: String,
@@ -234,6 +237,9 @@ public class LibraryViewModel @Inject constructor(
                 val index = intent.queue.indexOfFirst { it.id == intent.track.id }.coerceAtLeast(0)
                 playbackController.playQueue(tracks = intent.queue, startIndex = index)
             }
+
+            is LibraryUiIntent.PlayNext -> playbackController.playNext(intent.track)
+            is LibraryUiIntent.AddToQueue -> playbackController.addToQueue(intent.track)
 
             is LibraryUiIntent.AddSafFolder -> addSafFolder(intent.uri, intent.name, intent.displayPath)
             is LibraryUiIntent.RemoveSafFolder -> removeSafFolder(intent.uri)

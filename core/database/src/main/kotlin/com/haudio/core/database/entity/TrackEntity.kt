@@ -56,4 +56,14 @@ public data class TrackEntity(
     public val albumArtUri: String?,
     @ColumnInfo(name = "source_id")
     public val sourceId: String,
+    @ColumnInfo(name = "replay_gain_track_db")
+    public val replayGainTrackDb: Float? = null,
+    @ColumnInfo(name = "replay_gain_album_db")
+    public val replayGainAlbumDb: Float? = null,
+    @ColumnInfo(name = "replay_gain_peak")
+    public val replayGainPeak: Float? = null,
+    @ColumnInfo(name = "cue_start_ms")
+    public val cueStartMs: Long = 0L,
+    @ColumnInfo(name = "cue_end_ms")
+    public val cueEndMs: Long = 0L,
 )

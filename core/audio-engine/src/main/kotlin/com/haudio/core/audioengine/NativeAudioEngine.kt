@@ -29,6 +29,22 @@ public class NativeAudioEngine @Inject constructor() {
         fd: Int,
     ): Boolean
 
+    public external fun nativeOpenFdRange(
+        handle: Long,
+        fd: Int,
+        cueStartMs: Long,
+        cueEndMs: Long,
+    ): Boolean
+
+    public external fun nativeQueueNextFd(
+        handle: Long,
+        fd: Int,
+        cueStartMs: Long,
+        cueEndMs: Long,
+    ): Boolean
+
+    public external fun nativeClearNextFd(handle: Long)
+
     public external fun nativePlay(handle: Long): Boolean
 
     public external fun nativePause(handle: Long)
@@ -48,7 +64,49 @@ public class NativeAudioEngine @Inject constructor() {
 
     public external fun nativeIsTrackEnded(handle: Long): Boolean
 
+    public external fun nativeConsumeGaplessTransition(handle: Long): Boolean
+
+    public external fun nativeSetOutputConfig(
+        handle: Long,
+        mode: Int,
+        deviceId: Int,
+        exclusive: Boolean,
+    )
+
+    public external fun nativeOpenUsbDac(
+        handle: Long,
+        fd: Int,
+        interfaceNumber: Int,
+        alternateSetting: Int,
+        endpointAddress: Int,
+        maxPacketSize: Int,
+        bitDepth: Int,
+        sampleRateHz: Int,
+        clockSourceId: Int,
+        featureUnitId: Int,
+        isUac2: Boolean,
+    ): Boolean
+
+    public external fun nativeDisconnectUsbDac(handle: Long)
+
+    public external fun nativeSetUsbHardwareVolume(
+        handle: Long,
+        normalizedVolume: Double,
+    ): Boolean
+
+    public external fun nativeIsUsbDisconnected(handle: Long): Boolean
+
+    public external fun nativeSetPlaybackOptions(
+        handle: Long,
+        gaplessEnabled: Boolean,
+        crossfadeMs: Int,
+        speed: Double,
+        pitchSemitones: Double,
+    )
+
     public external fun nativeGetSignalDescription(handle: Long): String
+
+    public external fun nativeIsUsingBitPerfect(handle: Long): Boolean
 
     public external fun nativeUpdateDsp(
         handle: Long,
@@ -58,6 +116,27 @@ public class NativeAudioEngine @Inject constructor() {
         balance: Double,
         bandGainsDb: FloatArray,
     )
+
+    public external fun nativeUpdateDspExtended(
+        handle: Long,
+        peqEnabled: Boolean,
+        peqFreqsHz: FloatArray,
+        peqGainsDb: FloatArray,
+        peqQs: FloatArray,
+        peqTypes: IntArray,
+        peqBandEnabled: BooleanArray,
+        crossfeedEnabled: Boolean,
+        crossfeedLevel: Double,
+        replayGainDb: Double,
+    )
+
+    public external fun nativeProbeFd(fd: Int): String
+
+    public external fun nativeDecodeAnalysisPcm(
+        fd: Int,
+        offsetMs: Long,
+        maxFrames: Int,
+    ): FloatArray
 
     private companion object {
         private val loaded = AtomicBoolean(false)

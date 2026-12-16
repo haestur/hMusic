@@ -38,6 +38,8 @@ public sealed interface PlaylistDetailUiIntent {
     public data object PlayAll : PlaylistDetailUiIntent
     public data object ShuffleAll : PlaylistDetailUiIntent
     public data class PlayTrack(public val index: Int) : PlaylistDetailUiIntent
+    public data class PlayNext(public val track: AudioTrack) : PlaylistDetailUiIntent
+    public data class AddToQueue(public val track: AudioTrack) : PlaylistDetailUiIntent
     public data class AddTrack(public val trackId: String) : PlaylistDetailUiIntent
     public data class RemoveTrack(public val trackId: String) : PlaylistDetailUiIntent
 }
@@ -108,6 +110,9 @@ public class PlaylistDetailViewModel @Inject constructor(
                     playbackController.playQueue(tracks = tracks, startIndex = intent.index, shuffle = false)
                 }
             }
+
+            is PlaylistDetailUiIntent.PlayNext -> playbackController.playNext(intent.track)
+            is PlaylistDetailUiIntent.AddToQueue -> playbackController.addToQueue(intent.track)
 
             is PlaylistDetailUiIntent.AddTrack -> {
                 viewModelScope.launch(ioDispatcher) {

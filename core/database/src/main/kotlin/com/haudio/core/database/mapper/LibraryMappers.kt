@@ -28,6 +28,11 @@ public fun TrackEntity.toDomain(): AudioTrack = AudioTrack(
     dateAddedEpochSec = dateAddedEpochSec,
     albumArtUri = albumArtUri,
     sourceId = sourceId,
+    replayGainTrackDb = replayGainTrackDb,
+    replayGainAlbumDb = replayGainAlbumDb,
+    replayGainPeak = replayGainPeak,
+    cueStartMs = cueStartMs,
+    cueEndMs = cueEndMs,
 )
 
 public fun AudioTrack.toEntity(): TrackEntity = TrackEntity(
@@ -51,6 +56,11 @@ public fun AudioTrack.toEntity(): TrackEntity = TrackEntity(
     dateAddedEpochSec = dateAddedEpochSec,
     albumArtUri = albumArtUri,
     sourceId = sourceId,
+    replayGainTrackDb = replayGainTrackDb,
+    replayGainAlbumDb = replayGainAlbumDb,
+    replayGainPeak = replayGainPeak,
+    cueStartMs = cueStartMs,
+    cueEndMs = cueEndMs,
 )
 
 public fun PlaylistWithTrackCount.toDomain(artworkUris: List<String> = emptyList()): Playlist = Playlist(

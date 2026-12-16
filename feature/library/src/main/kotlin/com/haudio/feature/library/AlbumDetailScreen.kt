@@ -1,6 +1,8 @@
 package com.haudio.feature.library
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
@@ -31,7 +34,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,7 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.haudio.core.designsystem.components.HAudioGlassScaffold
 import com.haudio.core.designsystem.components.HAudioTopBar
+import com.haudio.core.designsystem.theme.HAudioShapeTokens
 import com.haudio.core.model.Album
 import com.haudio.core.model.AudioTrack
 
@@ -51,6 +60,10 @@ import com.haudio.core.model.AudioTrack
 public fun AlbumDetailRoute(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
+    onBatchEditTagsClick: (String) -> Unit = {},
     viewModel: AlbumDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -58,6 +71,10 @@ public fun AlbumDetailRoute(
         state = state,
         onIntent = viewModel::onIntent,
         onBackClick = onBackClick,
+        onAnalyzeTrack = onAnalyzeTrack,
+        onEditTags = onEditTags,
+        onShowSignalPath = onShowSignalPath,
+        onBatchEditTagsClick = onBatchEditTagsClick,
         modifier = modifier,
     )
 }
@@ -68,12 +85,16 @@ public fun AlbumDetailScreen(
     onIntent: (AlbumDetailUiIntent) -> Unit,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onAnalyzeTrack: (AudioTrack) -> Unit = {},
+    onEditTags: (AudioTrack) -> Unit = {},
+    onShowSignalPath: (AudioTrack) -> Unit = {},
+    onBatchEditTagsClick: (String) -> Unit = {},
 ) {
     var trackForPlaylistDialog by remember { mutableStateOf<AudioTrack?>(null) }
+    var trackForContextMenu by remember { mutableStateOf<AudioTrack?>(null) }
 
-    Scaffold(
+    HAudioGlassScaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             HAudioTopBar(
                 title = state.album?.title ?: "Альбом",
@@ -83,6 +104,17 @@ public fun AlbumDetailScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Назад",
                         )
+                    }
+                },
+                actions = {
+                    val albumId = state.album?.id
+                    if (!albumId.isNullOrBlank()) {
+                        IconButton(onClick = { onBatchEditTagsClick(albumId) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Пакетное редактирование тегов альбома",
+                            )
+                        }
                     }
                 },
             )
@@ -136,6 +168,7 @@ public fun AlbumDetailScreen(
                         track = track,
                         fallbackNumber = index + 1,
                         onClick = { onIntent(AlbumDetailUiIntent.PlayTrack(index)) },
+                        onLongClick = { trackForContextMenu = track },
                         onAddToPlaylistClick = { trackForPlaylistDialog = track },
                     )
                     if (index < state.tracks.lastIndex) {
@@ -165,6 +198,20 @@ public fun AlbumDetailScreen(
             onDismiss = { trackForPlaylistDialog = null },
         )
     }
+
+    val contextTrack = trackForContextMenu
+    if (contextTrack != null) {
+        TrackContextMenuSheet(
+            track = contextTrack,
+            onDismiss = { trackForContextMenu = null },
+            onAnalyzeTrack = onAnalyzeTrack,
+            onEditTags = onEditTags,
+            onShowSignalPath = onShowSignalPath,
+            onPlayNext = { onIntent(AlbumDetailUiIntent.PlayNext(it)) },
+            onAddToQueue = { onIntent(AlbumDetailUiIntent.AddToQueue(it)) },
+            onAddToPlaylist = { trackForPlaylistDialog = it },
+        )
+    }
 }
 
 @Composable
@@ -184,7 +231,7 @@ private fun AlbumDetailHeader(
             albumArtUri = album.albumArtUri,
             modifier = Modifier
                 .size(196.dp)
-                .clip(RoundedCornerShape(24.dp)),
+                .clip(HAudioShapeTokens.SectionCard),
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -260,21 +307,35 @@ private fun AlbumDetailHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumTrackRow(
     track: AudioTrack,
     fallbackNumber: Int,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
 ) {
     val displayNumber = if (track.trackNumber > 0) track.trackNumber else fallbackNumber
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val haptic = LocalHapticFeedback.current
+    val baseConfig = LocalViewConfiguration.current
+    val longPressConfig = remember(baseConfig) { LongPress850ViewConfiguration(baseConfig) }
+    CompositionLocalProvider(LocalViewConfiguration provides longPressConfig) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+                .clip(HAudioShapeTokens.ListRow)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    },
+                )
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         Text(
             text = displayNumber.toString(),
             style = MaterialTheme.typography.titleSmall,
@@ -312,5 +373,6 @@ private fun AlbumTrackRow(
                 contentDescription = "Добавить в плейлист",
             )
         }
+    }
     }
 }

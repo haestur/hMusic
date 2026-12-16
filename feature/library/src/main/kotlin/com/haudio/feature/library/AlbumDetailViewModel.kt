@@ -45,6 +45,8 @@ public sealed interface AlbumDetailUiIntent {
     public data object PlayAlbum : AlbumDetailUiIntent
     public data object ShuffleAlbum : AlbumDetailUiIntent
     public data class PlayTrack(public val index: Int) : AlbumDetailUiIntent
+    public data class PlayNext(public val track: AudioTrack) : AlbumDetailUiIntent
+    public data class AddToQueue(public val track: AudioTrack) : AlbumDetailUiIntent
     public data class AddTrackToPlaylist(
         public val playlistId: Long,
         public val trackId: String,
@@ -152,6 +154,9 @@ public class AlbumDetailViewModel @Inject constructor(
                     playbackController.playQueue(tracks = tracks, startIndex = intent.index, shuffle = false)
                 }
             }
+
+            is AlbumDetailUiIntent.PlayNext -> playbackController.playNext(intent.track)
+            is AlbumDetailUiIntent.AddToQueue -> playbackController.addToQueue(intent.track)
 
             is AlbumDetailUiIntent.AddTrackToPlaylist -> {
                 viewModelScope.launch(ioDispatcher) {

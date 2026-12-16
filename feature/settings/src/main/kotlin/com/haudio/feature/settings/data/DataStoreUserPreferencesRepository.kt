@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.haudio.core.model.AccentPalette
@@ -49,6 +50,8 @@ public class DataStoreUserPreferencesRepository @Inject constructor(
                 pauseOnDisconnect = prefs[KEY_PAUSE_ON_DISCONNECT] ?: true,
                 gaplessPlayback = prefs[KEY_GAPLESS_PLAYBACK] ?: true,
                 replayGainMode = prefs[KEY_REPLAY_GAIN_MODE].toEnumOrDefault(ReplayGainMode.OFF),
+                crossfadeMs = (prefs[KEY_CROSSFADE_MS] ?: 0).coerceIn(0, UserPreferences.MAX_CROSSFADE_MS),
+                replayGainPreampDb = (prefs[KEY_REPLAY_GAIN_PREAMP_DB] ?: 0f).coerceIn(-15f, 15f),
             )
         }
 
@@ -97,6 +100,16 @@ public class DataStoreUserPreferencesRepository @Inject constructor(
         dataStore.edit { it[KEY_REPLAY_GAIN_MODE] = mode.name }
     }
 
+    override suspend fun setCrossfadeMs(crossfadeMs: Int) {
+        val clamped = crossfadeMs.coerceIn(0, UserPreferences.MAX_CROSSFADE_MS)
+        dataStore.edit { it[KEY_CROSSFADE_MS] = clamped }
+    }
+
+    override suspend fun setReplayGainPreampDb(preampDb: Float) {
+        val clamped = preampDb.coerceIn(-15f, 15f)
+        dataStore.edit { it[KEY_REPLAY_GAIN_PREAMP_DB] = clamped }
+    }
+
     private inline fun <reified T : Enum<T>> String?.toEnumOrDefault(defaultValue: T): T {
         if (this == null) return defaultValue
         return enumValues<T>().firstOrNull { it.name == this } ?: defaultValue
@@ -114,5 +127,7 @@ public class DataStoreUserPreferencesRepository @Inject constructor(
         val KEY_PAUSE_ON_DISCONNECT = booleanPreferencesKey("pause_on_disconnect")
         val KEY_GAPLESS_PLAYBACK = booleanPreferencesKey("gapless_playback")
         val KEY_REPLAY_GAIN_MODE = stringPreferencesKey("replay_gain_mode")
+        val KEY_CROSSFADE_MS = intPreferencesKey("crossfade_ms")
+        val KEY_REPLAY_GAIN_PREAMP_DB = floatPreferencesKey("replay_gain_preamp_db")
     }
 }

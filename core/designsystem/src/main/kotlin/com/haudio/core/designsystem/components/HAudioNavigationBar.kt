@@ -1,5 +1,6 @@
 package com.haudio.core.designsystem.components
 
+import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -28,6 +29,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -46,6 +48,11 @@ import androidx.compose.ui.unit.dp
 import com.haudio.core.designsystem.theme.LocalIsDarkTheme
 import com.haudio.core.designsystem.theme.LocalVisualStyle
 import com.haudio.core.model.VisualStyle
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 
 public data class HAudioNavItem(
     public val label: String,
@@ -183,6 +190,94 @@ public fun HAudioNavigationBar(
     }
 }
 
+@Composable
+public fun HAudioGlassScaffold(
+    modifier: Modifier = Modifier,
+    topBar: @Composable () -> Unit = {},
+    floatingActionButton: @Composable () -> Unit = {},
+    content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
+) {
+    val screenHazeState = remember { HazeState() }
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            CompositionLocalProvider(LocalHazeState provides screenHazeState) {
+                topBar()
+            }
+        },
+        floatingActionButton = floatingActionButton,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = screenHazeState),
+        ) {
+            content(innerPadding)
+        }
+    }
+}
+
+@Composable
+public fun Modifier.liquidGlassTopBar(): Modifier {
+    val visualStyle = LocalVisualStyle.current
+    if (visualStyle != VisualStyle.LIQUID_GLASS) return this
+    val isDark = LocalIsDarkTheme.current
+    val hazeState = LocalHazeState.current
+    val surfaceColor = MaterialTheme.colorScheme.surface
+
+    val blurBackdrop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null) {
+        val baseAlpha = if (isDark) 0.72f else 0.78f
+        Modifier.hazeEffect(
+            state = hazeState,
+            style = HazeStyle(
+                backgroundColor = surfaceColor,
+                tint = HazeTint(surfaceColor.copy(alpha = baseAlpha)),
+                blurRadius = 28.dp,
+                noiseFactor = 0.03f,
+            ),
+        )
+    } else {
+        Modifier.background(surfaceColor.copy(alpha = 0.92f))
+    }
+
+    val protectiveScrim = Brush.verticalGradient(
+        colors = listOf(
+            surfaceColor.copy(alpha = if (isDark) 0.44f else 0.36f),
+            surfaceColor.copy(alpha = if (isDark) 0.16f else 0.10f),
+        ),
+    )
+
+    return this
+        .then(blurBackdrop)
+        .background(protectiveScrim)
+}
+
+@Composable
+public fun HAudioTopBarBottomHairline(modifier: Modifier = Modifier) {
+    if (LocalVisualStyle.current != VisualStyle.LIQUID_GLASS) return
+    val isDark = LocalIsDarkTheme.current
+    val edgeHighlight = if (isDark) {
+        Color.White.copy(alpha = 0.16f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        edgeHighlight,
+                        Color.Transparent,
+                    ),
+                ),
+            ),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 public fun HAudioTopBar(
@@ -192,15 +287,8 @@ public fun HAudioTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val visualStyle = LocalVisualStyle.current
+    val surfaceColor = MaterialTheme.colorScheme.surface
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val topBarModifier = if (visualStyle == VisualStyle.LIQUID_GLASS) {
-        modifier.liquidGlass(
-            shape = RoundedCornerShape(0.dp),
-            blurRadius = 24.dp,
-        )
-    } else {
-        modifier
-    }
 
     val colors = if (visualStyle == VisualStyle.LIQUID_GLASS) {
         TopAppBarDefaults.topAppBarColors(
@@ -212,7 +300,7 @@ public fun HAudioTopBar(
         )
     } else {
         TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = surfaceColor,
             scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
             titleContentColor = onSurface,
             navigationIconContentColor = onSurface,
@@ -221,19 +309,26 @@ public fun HAudioTopBar(
     }
 
     CompositionLocalProvider(LocalContentColor provides onSurface) {
-        TopAppBar(
-            modifier = topBarModifier,
-            title = {
-                Text(
-                    text = title,
-                    color = onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            navigationIcon = navigationIcon ?: {},
-            actions = actions,
-            colors = colors,
-        )
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .liquidGlassTopBar(),
+        ) {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = title,
+                        color = onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = navigationIcon ?: {},
+                actions = actions,
+                colors = colors,
+            )
+
+            HAudioTopBarBottomHairline(modifier = Modifier.align(Alignment.BottomCenter))
+        }
     }
 }

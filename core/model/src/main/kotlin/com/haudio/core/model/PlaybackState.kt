@@ -10,6 +10,15 @@ public enum class RepeatMode {
 }
 
 @Serializable
+public data class SleepTimerState(
+    public val remainingMs: Long = 0L,
+    public val stopAfterCurrentTrack: Boolean = false,
+) {
+    public val isActive: Boolean
+        get() = remainingMs > 0L || stopAfterCurrentTrack
+}
+
+@Serializable
 public data class PlaybackState(
     public val currentTrack: AudioTrack? = null,
     public val queue: List<AudioTrack> = emptyList(),

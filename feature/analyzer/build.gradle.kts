@@ -38,6 +38,7 @@ android {
 dependencies {
     implementation(projects.core.model)
     implementation(projects.core.audioEngine)
+    implementation(projects.core.database)
     implementation(projects.core.designsystem)
 
     implementation(platform(libs.androidx.compose.bom))

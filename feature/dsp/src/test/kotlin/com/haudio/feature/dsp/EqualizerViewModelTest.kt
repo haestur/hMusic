@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import app.cash.turbine.test
 import com.haudio.core.audioengine.AudioEngineController
+import com.haudio.core.audioengine.UsbDacManager
 import com.haudio.core.model.DspSettings
 import com.haudio.core.model.EqPreset
 import com.haudio.core.source.api.DspPreferencesRepository
@@ -37,6 +38,7 @@ class EqualizerViewModelTest {
 
     private val repository: DspPreferencesRepository = mockk(relaxed = true)
     private val audioEngineController: AudioEngineController = mockk(relaxed = true)
+    private val usbDacManager: UsbDacManager = mockk(relaxed = true)
 
     @BeforeEach
     fun setUp() {
@@ -155,6 +157,7 @@ class EqualizerViewModelTest {
             override fun <T : ViewModel> create(modelClass: Class<T>): T = EqualizerViewModel(
                 dspPreferencesRepository = repository,
                 audioEngineController = audioEngineController,
+                usbDacManager = usbDacManager,
             ) as T
         }
         return ViewModelProvider(viewModelStore, factory)[EqualizerViewModel::class.java]

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,7 +48,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.haudio.core.designsystem.components.HAudioGlassSurface
+import com.haudio.core.designsystem.components.computeAdaptiveGridColumns
 import com.haudio.core.designsystem.components.liquidGlass
+import com.haudio.core.designsystem.theme.HAudioShapeTokens
 import com.haudio.core.designsystem.components.pressBounce
 import com.haudio.core.designsystem.theme.LocalVisualStyle
 import com.haudio.core.model.Playlist
@@ -93,11 +96,15 @@ public fun PlaylistsScreen(
     val bottomOverlayPadding = topContentPadding.calculateBottomPadding()
     val listBottomPadding = bottomOverlayPadding + 88.dp
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        val adaptiveColumns = computeAdaptiveGridColumns(
+            availableWidth = maxWidth,
+            baseColumns = safeColumns,
+        )
         if (playlists.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -114,7 +121,7 @@ public fun PlaylistsScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(safeColumns),
+                columns = GridCells.Fixed(adaptiveColumns),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
@@ -200,7 +207,7 @@ private fun PlaylistGridTile(
                 indication = null,
                 onClick = onClick,
             ),
-        shape = RoundedCornerShape(22.dp),
+        shape = if (visualStyle == VisualStyle.LIQUID_GLASS) RoundedCornerShape(22.dp) else HAudioShapeTokens.SectionCard,
     ) {
         if (visualStyle == VisualStyle.LIQUID_GLASS) {
             Box(

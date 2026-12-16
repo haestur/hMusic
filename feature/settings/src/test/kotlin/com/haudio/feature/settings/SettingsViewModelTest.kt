@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelStore
 import app.cash.turbine.test
 import com.haudio.core.model.AccentPalette
 import com.haudio.core.model.AudioOutputMode
+import com.haudio.core.model.ReplayGainMode
 import com.haudio.core.model.ShortTrackFilter
 import com.haudio.core.model.UserPreferences
 import com.haudio.core.model.VisualStyle
@@ -72,10 +73,16 @@ class SettingsViewModelTest {
             viewModel.onIntent(SettingsUiIntent.SetShortTrackFilter(ShortTrackFilter.UNDER_60_SEC))
             viewModel.onIntent(SettingsUiIntent.SetAudioOutputMode(AudioOutputMode.BIT_PERFECT))
             viewModel.onIntent(SettingsUiIntent.SetPauseOnDisconnect(false))
+            viewModel.onIntent(SettingsUiIntent.SetCrossfadeMs(4_000))
+            viewModel.onIntent(SettingsUiIntent.SetReplayGainMode(ReplayGainMode.AUTO))
+            viewModel.onIntent(SettingsUiIntent.SetReplayGainPreampDb(2.5f))
 
             coVerify(exactly = 1) { repository.setShortTrackFilter(ShortTrackFilter.UNDER_60_SEC) }
             coVerify(exactly = 1) { repository.setAudioOutputMode(AudioOutputMode.BIT_PERFECT) }
             coVerify(exactly = 1) { repository.setPauseOnDisconnect(false) }
+            coVerify(exactly = 1) { repository.setCrossfadeMs(4_000) }
+            coVerify(exactly = 1) { repository.setReplayGainMode(ReplayGainMode.AUTO) }
+            coVerify(exactly = 1) { repository.setReplayGainPreampDb(2.5f) }
 
             cancelAndIgnoreRemainingEvents()
         }

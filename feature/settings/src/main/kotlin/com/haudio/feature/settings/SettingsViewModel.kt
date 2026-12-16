@@ -40,6 +40,8 @@ public sealed interface SettingsUiIntent {
     public data class SetPauseOnDisconnect(public val enabled: Boolean) : SettingsUiIntent
     public data class SetGaplessPlayback(public val enabled: Boolean) : SettingsUiIntent
     public data class SetReplayGainMode(public val mode: ReplayGainMode) : SettingsUiIntent
+    public data class SetCrossfadeMs(public val crossfadeMs: Int) : SettingsUiIntent
+    public data class SetReplayGainPreampDb(public val preampDb: Float) : SettingsUiIntent
 }
 
 @HiltViewModel
@@ -75,6 +77,8 @@ public class SettingsViewModel @Inject constructor(
                 is SettingsUiIntent.SetPauseOnDisconnect -> preferencesRepository.setPauseOnDisconnect(intent.enabled)
                 is SettingsUiIntent.SetGaplessPlayback -> preferencesRepository.setGaplessPlayback(intent.enabled)
                 is SettingsUiIntent.SetReplayGainMode -> preferencesRepository.setReplayGainMode(intent.mode)
+                is SettingsUiIntent.SetCrossfadeMs -> preferencesRepository.setCrossfadeMs(intent.crossfadeMs)
+                is SettingsUiIntent.SetReplayGainPreampDb -> preferencesRepository.setReplayGainPreampDb(intent.preampDb)
             }
         }
     }

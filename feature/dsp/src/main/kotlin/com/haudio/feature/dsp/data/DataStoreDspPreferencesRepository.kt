@@ -7,12 +7,16 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.haudio.core.model.DeviceEqProfile
 import com.haudio.core.model.DspSettings
+import com.haudio.core.model.EqFilterType
 import com.haudio.core.model.EqPreset
+import com.haudio.core.model.PeqBand
 import com.haudio.core.source.api.DspPreferencesRepository
 import com.haudio.feature.dsp.di.DspDataStore
 import com.haudio.feature.dsp.di.DspIoDispatcher
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +37,26 @@ import javax.inject.Singleton
 internal data class PersistedPreset(
     val name: String,
     val gainsDb: List<Float>,
+)
+
+@Serializable
+internal data class PersistedPeqBand(
+    val frequencyHz: Float,
+    val gainDb: Float,
+    val qFactor: Float,
+    val filterType: EqFilterType,
+    val enabled: Boolean,
+)
+
+@Serializable
+internal data class PersistedDeviceProfile(
+    val deviceKey: String,
+    val deviceLabel: String,
+    val eqEnabled: Boolean,
+    val peqEnabled: Boolean,
+    val activePresetName: String,
+    val bandGainsDb: List<Float>,
+    val peqBands: List<PersistedPeqBand> = emptyList(),
 )
 
 @Singleton
@@ -76,6 +100,27 @@ public class DataStoreDspPreferencesRepository @Inject constructor(
                 prefs[KEY_BALANCE] = updated.balance
                 prefs[KEY_BAND_GAINS_JSON] = json.encodeToString(updated.bandGainsDb.toList())
                 prefs[KEY_ACTIVE_PRESET] = updated.activePresetName
+                prefs[KEY_PEQ_ENABLED] = updated.peqEnabled
+                prefs[KEY_PEQ_BANDS_JSON] = json.encodeToString(
+                    updated.peqBands.map { it.toPersisted() },
+                )
+                prefs[KEY_CROSSFEED_ENABLED] = updated.crossfeedEnabled
+                prefs[KEY_CROSSFEED_LEVEL] = updated.crossfeedLevel
+                prefs[KEY_PLAYBACK_SPEED] = updated.playbackSpeed
+                prefs[KEY_PITCH_SEMITONES] = updated.pitchSemitones
+                prefs[KEY_DEVICE_PROFILES_JSON] = json.encodeToString(
+                    updated.deviceProfiles.map { profile ->
+                        PersistedDeviceProfile(
+                            deviceKey = profile.deviceKey,
+                            deviceLabel = profile.deviceLabel,
+                            eqEnabled = profile.eqEnabled,
+                            peqEnabled = profile.peqEnabled,
+                            activePresetName = profile.activePresetName,
+                            bandGainsDb = profile.bandGainsDb.toList(),
+                            peqBands = profile.peqBands.map { it.toPersisted() },
+                        )
+                    },
+                )
             }
         }
 
@@ -110,6 +155,14 @@ public class DataStoreDspPreferencesRepository @Inject constructor(
         }
     }
 
+    private fun PeqBand.toPersisted(): PersistedPeqBand = PersistedPeqBand(
+        frequencyHz = frequencyHz,
+        gainDb = gainDb,
+        qFactor = qFactor,
+        filterType = filterType,
+        enabled = enabled,
+    )
+
     internal companion object {
         const val CUSTOM_PRESET_NAME = "Custom"
 
@@ -125,6 +178,13 @@ public class DataStoreDspPreferencesRepository @Inject constructor(
         val KEY_BAND_GAINS_JSON = stringPreferencesKey("dsp_band_gains_json")
         val KEY_ACTIVE_PRESET = stringPreferencesKey("dsp_active_preset")
         val KEY_CUSTOM_PRESETS = stringPreferencesKey("dsp_custom_presets")
+        val KEY_PEQ_ENABLED = booleanPreferencesKey("dsp_peq_enabled")
+        val KEY_PEQ_BANDS_JSON = stringPreferencesKey("dsp_peq_bands_json")
+        val KEY_CROSSFEED_ENABLED = booleanPreferencesKey("dsp_crossfeed_enabled")
+        val KEY_CROSSFEED_LEVEL = floatPreferencesKey("dsp_crossfeed_level")
+        val KEY_PLAYBACK_SPEED = floatPreferencesKey("dsp_playback_speed")
+        val KEY_PITCH_SEMITONES = floatPreferencesKey("dsp_pitch_semitones")
+        val KEY_DEVICE_PROFILES_JSON = stringPreferencesKey("dsp_device_profiles_json")
 
         fun normalizeSettings(settings: DspSettings): DspSettings = DspSettings(
             eqEnabled = settings.eqEnabled,
@@ -133,6 +193,22 @@ public class DataStoreDspPreferencesRepository @Inject constructor(
             balance = settings.balance.coerceIn(-1f, 1f),
             bandGainsDb = normalizeBandGains(settings.bandGainsDb),
             activePresetName = settings.activePresetName.ifBlank { CUSTOM_PRESET_NAME },
+            peqEnabled = settings.peqEnabled,
+            peqBands = settings.peqBands
+                .take(DspSettings.MAX_PEQ_BANDS)
+                .map { band ->
+                    band.copy(
+                        frequencyHz = band.frequencyHz.coerceIn(DspSettings.MIN_PEQ_FREQ_HZ, DspSettings.MAX_PEQ_FREQ_HZ),
+                        gainDb = band.gainDb.coerceIn(DspSettings.MIN_GAIN_DB, DspSettings.MAX_GAIN_DB),
+                        qFactor = band.qFactor.coerceIn(DspSettings.MIN_Q_FACTOR, DspSettings.MAX_Q_FACTOR),
+                    )
+                }.toImmutableList(),
+            crossfeedEnabled = settings.crossfeedEnabled,
+            crossfeedLevel = settings.crossfeedLevel.coerceIn(0f, 1f),
+            playbackSpeed = settings.playbackSpeed.coerceIn(DspSettings.MIN_SPEED, DspSettings.MAX_SPEED),
+            pitchSemitones = settings.pitchSemitones.coerceIn(DspSettings.MIN_PITCH_SEMITONES, DspSettings.MAX_PITCH_SEMITONES),
+            replayGainDb = settings.replayGainDb.coerceIn(-24f, 24f),
+            deviceProfiles = settings.deviceProfiles,
         )
 
         fun normalizeBandGains(raw: List<Float>): ImmutableList<Float> =
@@ -148,6 +224,40 @@ public class DataStoreDspPreferencesRepository @Inject constructor(
                 runCatching { json.decodeFromString<List<Float>>(encoded) }.getOrNull()
             } ?: emptyList()
 
+            val decodedPeq = this[KEY_PEQ_BANDS_JSON]?.let { encoded ->
+                runCatching { json.decodeFromString<List<PersistedPeqBand>>(encoded) }.getOrNull()
+            }?.map {
+                PeqBand(
+                    frequencyHz = it.frequencyHz,
+                    gainDb = it.gainDb,
+                    qFactor = it.qFactor,
+                    filterType = it.filterType,
+                    enabled = it.enabled,
+                )
+            }?.toImmutableList() ?: persistentListOf()
+
+            val decodedProfiles = this[KEY_DEVICE_PROFILES_JSON]?.let { encoded ->
+                runCatching { json.decodeFromString<List<PersistedDeviceProfile>>(encoded) }.getOrNull()
+            }?.map { profile ->
+                DeviceEqProfile(
+                    deviceKey = profile.deviceKey,
+                    deviceLabel = profile.deviceLabel,
+                    eqEnabled = profile.eqEnabled,
+                    peqEnabled = profile.peqEnabled,
+                    activePresetName = profile.activePresetName,
+                    bandGainsDb = normalizeBandGains(profile.bandGainsDb),
+                    peqBands = profile.peqBands.map {
+                        PeqBand(
+                            frequencyHz = it.frequencyHz,
+                            gainDb = it.gainDb,
+                            qFactor = it.qFactor,
+                            filterType = it.filterType,
+                            enabled = it.enabled,
+                        )
+                    }.toImmutableList(),
+                )
+            }?.toImmutableList() ?: persistentListOf()
+
             return normalizeSettings(
                 DspSettings(
                     eqEnabled = this[KEY_EQ_ENABLED] ?: false,
@@ -156,6 +266,13 @@ public class DataStoreDspPreferencesRepository @Inject constructor(
                     balance = this[KEY_BALANCE] ?: 0f,
                     bandGainsDb = normalizeBandGains(decodedGains),
                     activePresetName = this[KEY_ACTIVE_PRESET] ?: DspSettings.FLAT_PRESET_NAME,
+                    peqEnabled = this[KEY_PEQ_ENABLED] ?: false,
+                    peqBands = decodedPeq,
+                    crossfeedEnabled = this[KEY_CROSSFEED_ENABLED] ?: false,
+                    crossfeedLevel = this[KEY_CROSSFEED_LEVEL] ?: 0.5f,
+                    playbackSpeed = this[KEY_PLAYBACK_SPEED] ?: 1.0f,
+                    pitchSemitones = this[KEY_PITCH_SEMITONES] ?: 0f,
+                    deviceProfiles = decodedProfiles,
                 ),
             )
         }

@@ -3,6 +3,7 @@ package com.haudio
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,16 +17,21 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Check
@@ -74,11 +80,15 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.haudio.core.designsystem.components.HAudioNavItem
 import com.haudio.core.designsystem.components.HAudioNavigationBar
+import com.haudio.core.designsystem.components.HAudioNavigationRail
 import com.haudio.core.designsystem.components.HAudioTopBar
 import com.haudio.core.designsystem.components.LocalHazeState
+import com.haudio.core.designsystem.components.computeAdaptiveSpec
 import com.haudio.core.designsystem.theme.HAudioTheme
 import com.haudio.core.designsystem.theme.LocalIsDarkTheme
 import com.haudio.core.model.TrackSortOrder
+import com.haudio.feature.analyzer.AnalyzerRoute
+import com.haudio.feature.analyzer.AnalyzerViewModel
 import com.haudio.feature.dsp.EqualizerRoute
 import com.haudio.feature.library.AlbumDetailRoute
 import com.haudio.feature.library.AlbumDetailViewModel
@@ -90,11 +100,14 @@ import com.haudio.feature.library.PlaylistDetailRoute
 import com.haudio.feature.library.PlaylistDetailViewModel
 import com.haudio.feature.library.PlaylistsRoute
 import com.haudio.feature.library.SearchRoute
+import com.haudio.feature.library.SourcesRoute
 import com.haudio.feature.player.MiniPlayerBar
 import com.haudio.feature.player.PlayerRoute
 import com.haudio.feature.player.PlayerUiIntent
 import com.haudio.feature.player.PlayerViewModel
 import com.haudio.feature.settings.SettingsRoute
+import com.haudio.feature.tageditor.TagEditorRoute
+import com.haudio.feature.tageditor.TagEditorViewModel
 import com.haudio.navigation.MainTab
 import dagger.hilt.android.AndroidEntryPoint
 import dev.chrisbanes.haze.HazeState
@@ -107,9 +120,23 @@ private object AppRoutes {
     const val SETTINGS = "settings"
     const val PLAYER = "player"
     const val EQUALIZER = "equalizer"
+    const val ANALYZER = "analyzer?${AnalyzerViewModel.ARG_TRACK_ID}={${AnalyzerViewModel.ARG_TRACK_ID}}"
+    const val TAG_EDITOR =
+        "tageditor?${TagEditorViewModel.ARG_TRACK_ID}={${TagEditorViewModel.ARG_TRACK_ID}}&" +
+            "${TagEditorViewModel.ARG_ALBUM_ID}={${TagEditorViewModel.ARG_ALBUM_ID}}"
 
     fun albumDetail(albumId: String): String = "album_detail/$albumId"
     fun playlistDetail(playlistId: Long): String = "playlist_detail/$playlistId"
+    fun analyzer(trackId: String): String =
+        "analyzer?${AnalyzerViewModel.ARG_TRACK_ID}=${Uri.encode(trackId)}"
+
+    fun tagEditorTrack(trackId: String): String =
+        "tageditor?${TagEditorViewModel.ARG_TRACK_ID}=${Uri.encode(trackId)}&" +
+            "${TagEditorViewModel.ARG_ALBUM_ID}="
+
+    fun tagEditorAlbum(albumId: String): String =
+        "tageditor?${TagEditorViewModel.ARG_TRACK_ID}=&" +
+            "${TagEditorViewModel.ARG_ALBUM_ID}=${Uri.encode(albumId)}"
 }
 
 @AndroidEntryPoint
@@ -201,6 +228,8 @@ fun HAudioAppRoot(
     val showMiniPlayer = currentRoute != AppRoutes.PLAYER &&
         currentRoute != AppRoutes.SETTINGS &&
         currentRoute != AppRoutes.EQUALIZER &&
+        currentRoute != AppRoutes.ANALYZER &&
+        currentRoute != AppRoutes.TAG_EDITOR &&
         playerState.playbackState.currentTrack != null
 
     val currentTab = MainTab.entries.firstOrNull { it.route == currentRoute } ?: MainTab.LIBRARY
@@ -226,18 +255,70 @@ fun HAudioAppRoot(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                NavHost(
-                    navController = navController,
-                    startDestination = MainTab.LIBRARY.route,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .hazeSource(state = hazeState),
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val adaptiveSpec = computeAdaptiveSpec(
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                )
+                val showSideRail = isTopLevelRoute && adaptiveSpec.useSideNavigationRail
+                val showBottomNavBar = isTopLevelRoute && !adaptiveSpec.useSideNavigationRail
+                val navItems = MainTab.entries.map { tab ->
+                    val label = stringResource(tab.labelResId())
+                    val selected = currentDestination?.hierarchy?.any {
+                        it.route == tab.route
+                    } == true
+                    HAudioNavItem(
+                        label = label,
+                        icon = tab.icon(),
+                        selected = selected,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (showSideRail) {
+                        HAudioNavigationRail(items = navItems)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                    ) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = MainTab.LIBRARY.route,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = hazeState),
                 ) {
                     composable(route = MainTab.LIBRARY.route) {
                         LibraryRoute(
                             onAlbumClick = { albumId ->
                                 navController.navigate(AppRoutes.albumDetail(albumId))
+                            },
+                            onAnalyzeTrack = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onEditTags = { track ->
+                                navController.navigate(AppRoutes.tagEditorTrack(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onShowSignalPath = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
                             },
                             topContentPadding = topLevelContentPadding,
                         )
@@ -245,6 +326,21 @@ fun HAudioAppRoot(
 
                     composable(route = MainTab.FOLDERS.route) {
                         FoldersRoute(
+                            onAnalyzeTrack = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onEditTags = { track ->
+                                navController.navigate(AppRoutes.tagEditorTrack(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onShowSignalPath = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
                             topContentPadding = topLevelContentPadding,
                         )
                     }
@@ -259,7 +355,7 @@ fun HAudioAppRoot(
                     }
 
                     composable(route = MainTab.SOURCES.route) {
-                        SourcesPlaceholderScreen(
+                        SourcesRoute(
                             topContentPadding = topLevelContentPadding,
                         )
                     }
@@ -274,6 +370,26 @@ fun HAudioAppRoot(
                     ) {
                         AlbumDetailRoute(
                             onBackClick = { navController.popBackStack() },
+                            onAnalyzeTrack = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onEditTags = { track ->
+                                navController.navigate(AppRoutes.tagEditorTrack(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onShowSignalPath = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onBatchEditTagsClick = { albumId ->
+                                navController.navigate(AppRoutes.tagEditorAlbum(albumId)) {
+                                    launchSingleTop = true
+                                }
+                            },
                         )
                     }
 
@@ -287,6 +403,21 @@ fun HAudioAppRoot(
                     ) {
                         PlaylistDetailRoute(
                             onBackClick = { navController.popBackStack() },
+                            onAnalyzeTrack = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onEditTags = { track ->
+                                navController.navigate(AppRoutes.tagEditorTrack(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onShowSignalPath = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
                             bottomOverlayPadding = effectiveBottomPadding,
                         )
                     }
@@ -296,6 +427,21 @@ fun HAudioAppRoot(
                             onBackClick = { navController.popBackStack() },
                             onAlbumClick = { albumId ->
                                 navController.navigate(AppRoutes.albumDetail(albumId))
+                            },
+                            onAnalyzeTrack = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onEditTags = { track ->
+                                navController.navigate(AppRoutes.tagEditorTrack(track.id)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onShowSignalPath = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
+                                    launchSingleTop = true
+                                }
                             },
                         )
                     }
@@ -329,6 +475,38 @@ fun HAudioAppRoot(
                     }
 
                     composable(
+                        route = AppRoutes.ANALYZER,
+                        arguments = listOf(
+                            navArgument(AnalyzerViewModel.ARG_TRACK_ID) {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
+                    ) {
+                        AnalyzerRoute(
+                            onBackClick = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.TAG_EDITOR,
+                        arguments = listOf(
+                            navArgument(TagEditorViewModel.ARG_TRACK_ID) {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument(TagEditorViewModel.ARG_ALBUM_ID) {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
+                    ) {
+                        TagEditorRoute(
+                            onBackClick = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(
                         route = AppRoutes.PLAYER,
                         enterTransition = { slideInVertically { it } },
                         exitTransition = { slideOutVertically { it } },
@@ -339,6 +517,11 @@ fun HAudioAppRoot(
                             onCollapseClick = { navController.popBackStack() },
                             onEqualizerClick = {
                                 navController.navigate(AppRoutes.EQUALIZER) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onSignalPathClick = { track ->
+                                navController.navigate(AppRoutes.analyzer(track.id)) {
                                     launchSingleTop = true
                                 }
                             },
@@ -395,7 +578,7 @@ fun HAudioAppRoot(
                     )
                 }
 
-                if (showMiniPlayer || showBottomNavigation) {
+                if (showMiniPlayer || showBottomNavBar) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -403,7 +586,7 @@ fun HAudioAppRoot(
                             .onSizeChanged { bottomOverlayHeightPx = it.height },
                     ) {
                         if (showMiniPlayer) {
-                            val miniModifier = if (showBottomNavigation) {
+                            val miniModifier = if (showBottomNavBar) {
                                 Modifier
                             } else {
                                 Modifier.navigationBarsPadding()
@@ -425,30 +608,11 @@ fun HAudioAppRoot(
                             )
                         }
 
-                        if (showBottomNavigation) {
-                            HAudioNavigationBar(
-                                items = MainTab.entries.map { tab ->
-                                    val label = stringResource(tab.labelResId())
-                                    val selected = currentDestination?.hierarchy?.any {
-                                        it.route == tab.route
-                                    } == true
-                                    HAudioNavItem(
-                                        label = label,
-                                        icon = tab.icon(),
-                                        selected = selected,
-                                        onClick = {
-                                            navController.navigate(tab.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                    )
-                                },
-                            )
+                        if (showBottomNavBar) {
+                            HAudioNavigationBar(items = navItems)
                         }
+                    }
+                }
                     }
                 }
             }
@@ -527,34 +691,6 @@ private fun sortOrderTitle(order: TrackSortOrder): String = when (order) {
     TrackSortOrder.ARTIST -> "Сортировка: по исполнителю"
     TrackSortOrder.ALBUM -> "Сортировка: по альбому"
     TrackSortOrder.DATE_ADDED -> "Сортировка: сначала новые"
-}
-
-@Composable
-private fun SourcesPlaceholderScreen(
-    topContentPadding: PaddingValues,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(topContentPadding)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = stringResource(R.string.tab_sources),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(R.string.tab_subtitle_placeholder),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-    }
 }
 
 @StringRes
