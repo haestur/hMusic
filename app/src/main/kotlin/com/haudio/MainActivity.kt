@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,8 +72,8 @@ import com.haudio.feature.player.PlayerViewModel
 import com.haudio.feature.settings.SettingsRoute
 import com.haudio.navigation.MainTab
 import dagger.hilt.android.AndroidEntryPoint
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 private object AppRoutes {
     const val ALBUM_DETAIL = "album_detail/{${AlbumDetailViewModel.ARG_ALBUM_ID}}"
@@ -134,7 +135,7 @@ fun HAudioAppRoot(
     val currentDestination = navBackStackEntry?.destination
     val currentRoute = currentDestination?.route
     val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
-    val hazeState = rememberHazeState()
+    val hazeState = remember { HazeState() }
 
     val isTopLevelRoute = MainTab.entries.any { it.route == currentRoute }
     val showBottomNavigation = isTopLevelRoute
