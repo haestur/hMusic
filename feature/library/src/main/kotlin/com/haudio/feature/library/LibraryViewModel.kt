@@ -17,10 +17,13 @@ import com.haudio.core.model.LibraryScanState
 import com.haudio.core.model.Playlist
 import com.haudio.core.model.TrackSortOrder
 import com.haudio.core.source.api.LocalLibraryScanner
+import com.haudio.feature.library.di.DefaultDispatcher
+import com.haudio.feature.library.di.IoDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,6 +100,8 @@ public class LibraryViewModel @Inject constructor(
     private val playlistDao: PlaylistDao,
     private val folderDao: FolderDao,
     private val localLibraryScanner: LocalLibraryScanner,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val subTabFlow = MutableStateFlow(LibrarySubTab.TRACKS)
@@ -113,15 +118,15 @@ public class LibraryViewModel @Inject constructor(
     }.flatMapLatest { (query, sortOrder) ->
         trackDao.observeTracks(query = query, sortOrder = sortOrder.name)
             .map { entities -> entities.map { it.toDomain() } }
-    }.flowOn(Dispatchers.IO)
+    }.flowOn(ioDispatcher)
 
     private val allTracksFlow = trackDao.observeTracks(query = "", sortOrder = TrackSortOrder.TITLE.name)
         .map { entities -> entities.map { it.toDomain() } }
-        .flowOn(Dispatchers.IO)
+        .flowOn(ioDispatcher)
 
     private val playlistsFlow = playlistDao.observePlaylistsWithCount()
         .map { items -> items.map { it.toDomain() }.toImmutableList() }
-        .flowOn(Dispatchers.IO)
+        .flowOn(ioDispatcher)
 
     private val selectedPlaylistTracksFlow = selectedPlaylistIdFlow
         .flatMapLatest { playlistId ->
@@ -132,14 +137,14 @@ public class LibraryViewModel @Inject constructor(
                     .map { entities -> entities.map { it.toDomain() }.toImmutableList() }
             }
         }
-        .flowOn(Dispatchers.IO)
+        .flowOn(ioDispatcher)
 
     private val foldersFlow = combine(
         folderDao.observeAll(),
         allTracksFlow,
     ) { watchedEntities, allTracks ->
         buildAudioFolders(watchedEntities, allTracks)
-    }.flowOn(Dispatchers.Default)
+    }.flowOn(defaultDispatcher)
 
     private val libraryContentFlow = combine(
         subTabFlow,
@@ -157,7 +162,7 @@ public class LibraryViewModel @Inject constructor(
             artists = buildArtists(tracks),
             hasAudioPermission = hasPermission,
         )
-    }.flowOn(Dispatchers.Default)
+    }.flowOn(defaultDispatcher)
 
     public val uiState: StateFlow<LibraryUiState> = combine(
         libraryContentFlow,
@@ -224,7 +229,7 @@ public class LibraryViewModel @Inject constructor(
     }
 
     private fun triggerScan() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val safUris = folderDao.getAllOnce()
                 .filter { it.isSafTree }
                 .map { it.uri }
@@ -237,7 +242,7 @@ public class LibraryViewModel @Inject constructor(
         name: String,
         displayPath: String,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             folderDao.upsert(
                 WatchedFolderEntity(
                     uri = uri,
@@ -255,7 +260,7 @@ public class LibraryViewModel @Inject constructor(
     }
 
     private fun removeSafFolder(uri: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             folderDao.deleteByUri(uri)
             val safUris = folderDao.getAllOnce()
                 .filter { it.isSafTree }
@@ -268,7 +273,7 @@ public class LibraryViewModel @Inject constructor(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         val now = currentEpochSec()
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             playlistDao.insertPlaylist(
                 PlaylistEntity(
                     name = trimmed,
@@ -285,7 +290,7 @@ public class LibraryViewModel @Inject constructor(
     ) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             playlistDao.renamePlaylist(
                 playlistId = playlistId,
                 name = trimmed,
@@ -295,7 +300,7 @@ public class LibraryViewModel @Inject constructor(
     }
 
     private fun deletePlaylist(playlistId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             playlistDao.deletePlaylistById(playlistId)
             if (selectedPlaylistIdFlow.value == playlistId) {
                 selectedPlaylistIdFlow.value = null
@@ -307,7 +312,7 @@ public class LibraryViewModel @Inject constructor(
         playlistId: Long,
         trackId: String,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             playlistDao.appendTrackToPlaylist(
                 playlistId = playlistId,
                 trackId = trackId,
@@ -320,7 +325,7 @@ public class LibraryViewModel @Inject constructor(
         playlistId: Long,
         trackId: String,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             playlistDao.removeTrackFromPlaylist(
                 playlistId = playlistId,
                 trackId = trackId,

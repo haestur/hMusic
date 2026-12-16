@@ -1,5 +1,8 @@
 package com.haudio.feature.library
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import app.cash.turbine.test
 import com.haudio.core.database.dao.FolderDao
 import com.haudio.core.database.dao.PlaylistDao
@@ -33,6 +36,7 @@ import org.junit.jupiter.api.Test
 class LibraryViewModelTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val viewModelStore = ViewModelStore()
     private val trackDao: TrackDao = mockk(relaxed = true)
     private val playlistDao: PlaylistDao = mockk(relaxed = true)
     private val folderDao: FolderDao = mockk(relaxed = true)
@@ -119,17 +123,13 @@ class LibraryViewModelTest {
 
     @AfterEach
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
     @Test
-    fun `emits loaded tracks albums artists and filters by search query`() = runTest {
-        val viewModel = LibraryViewModel(
-            trackDao = trackDao,
-            playlistDao = playlistDao,
-            folderDao = folderDao,
-            localLibraryScanner = localLibraryScanner,
-        )
+    fun `emits loaded tracks albums artists and filters by search query`() = runTest(testDispatcher) {
+        val viewModel = createViewModel()
 
         viewModel.uiState.test {
             val initial = awaitItem()
@@ -156,47 +156,43 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun `updates sort order and switches sub tabs`() = runTest {
-        val viewModel = LibraryViewModel(
-            trackDao = trackDao,
-            playlistDao = playlistDao,
-            folderDao = folderDao,
-            localLibraryScanner = localLibraryScanner,
-        )
+    fun `updates sort order and switches sub tabs`() = runTest(testDispatcher) {
+        val viewModel = createViewModel()
 
         viewModel.uiState.test {
-            var state = awaitItem()
-            if (state.isLoading) {
-                state = awaitItem()
+            val initial = awaitItem()
+            if (initial.isLoading) {
+                awaitItem()
             }
 
             viewModel.onIntent(LibraryUiIntent.UpdateSortOrder(TrackSortOrder.DATE_ADDED))
-            viewModel.onIntent(LibraryUiIntent.SelectSubTab(LibrarySubTab.ALBUMS))
-
-            var updated = awaitItem()
-            while (updated.sortOrder != TrackSortOrder.DATE_ADDED || updated.subTab != LibrarySubTab.ALBUMS) {
-                updated = awaitItem()
+            var sorted = awaitItem()
+            while (sorted.sortOrder != TrackSortOrder.DATE_ADDED || sorted.tracks.firstOrNull()?.title != "Echoes") {
+                sorted = awaitItem()
             }
+            assertEquals(TrackSortOrder.DATE_ADDED, sorted.sortOrder)
+            assertEquals("Echoes", sorted.tracks.first().title)
 
-            assertEquals(TrackSortOrder.DATE_ADDED, updated.sortOrder)
-            assertEquals(LibrarySubTab.ALBUMS, updated.subTab)
-            assertEquals("Echoes", updated.tracks.first().title)
+            viewModel.onIntent(LibraryUiIntent.SelectSubTab(LibrarySubTab.ALBUMS))
+            var switched = awaitItem()
+            while (switched.subTab != LibrarySubTab.ALBUMS) {
+                switched = awaitItem()
+            }
+            assertEquals(LibrarySubTab.ALBUMS, switched.subTab)
 
             cancelAndIgnoreRemainingEvents()
         }
     }
 
     @Test
-    fun `scan state transitions and playlist actions invoke dao and scanner`() = runTest {
-        val viewModel = LibraryViewModel(
-            trackDao = trackDao,
-            playlistDao = playlistDao,
-            folderDao = folderDao,
-            localLibraryScanner = localLibraryScanner,
-        )
+    fun `scan state transitions and playlist actions invoke dao and scanner`() = runTest(testDispatcher) {
+        val viewModel = createViewModel()
 
         viewModel.uiState.test {
-            awaitItem()
+            val initial = awaitItem()
+            if (initial.isLoading) {
+                awaitItem()
+            }
 
             scanStateFlow.value = LibraryScanState.Scanning(processedCount = 1, totalCount = 2)
             var scanning = awaitItem()
@@ -208,10 +204,25 @@ class LibraryViewModelTest {
             viewModel.onIntent(LibraryUiIntent.CreatePlaylist("Late Night"))
             viewModel.onIntent(LibraryUiIntent.TriggerScan)
 
-            coVerify(timeout = 2_000L) { playlistDao.insertPlaylist(match { it.name == "Late Night" }) }
-            coVerify(timeout = 2_000L) { localLibraryScanner.scan(any()) }
+            coVerify(exactly = 1) { playlistDao.insertPlaylist(match { it.name == "Late Night" }) }
+            coVerify(exactly = 1) { localLibraryScanner.scan(any()) }
 
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    private fun createViewModel(): LibraryViewModel {
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = LibraryViewModel(
+                trackDao = trackDao,
+                playlistDao = playlistDao,
+                folderDao = folderDao,
+                localLibraryScanner = localLibraryScanner,
+                ioDispatcher = testDispatcher,
+                defaultDispatcher = testDispatcher,
+            ) as T
+        }
+        return ViewModelProvider(viewModelStore, factory)[LibraryViewModel::class.java]
     }
 }
