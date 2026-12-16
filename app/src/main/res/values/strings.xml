@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">hAudio</string>
+    <string name="tab_library">Библиотека</string>
+    <string name="tab_folders">Папки</string>
+    <string name="tab_playlists">Плейлисты</string>
+    <string name="tab_sources">Источники</string>
+    <string name="tab_subtitle_placeholder">Раздел находится в разработке</string>
+</resources>
