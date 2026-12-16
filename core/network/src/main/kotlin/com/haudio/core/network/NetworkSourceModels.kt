@@ -1,13 +1,5 @@
 package com.haudio.core.network
 
-import androidx.compose.runtime.Immutable
-
-public enum class NetworkSourceType {
-    SMB,
-    WEBDAV,
-}
-
-@Immutable
 public data class NetworkSourceConfig(
     public val id: Long = 0L,
     public val name: String,
@@ -19,7 +11,6 @@ public data class NetworkSourceConfig(
     public val useHttps: Boolean = false,
 )
 
-@Immutable
 public data class RemoteFileEntry(
     public val name: String,
     public val remoteUri: String,
@@ -28,7 +19,6 @@ public data class RemoteFileEntry(
     public val sizeBytes: Long = 0L,
 )
 
-@Immutable
 public data class RadioStation(
     public val id: Long = 0L,
     public val name: String,
@@ -38,7 +28,6 @@ public data class RadioStation(
     public val artworkUrl: String = "",
 )
 
-@Immutable
 public data class IcyMetadata(
     public val streamTitle: String,
     public val artist: String,

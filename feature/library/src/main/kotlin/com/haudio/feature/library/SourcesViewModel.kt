@@ -225,6 +225,7 @@ public class SourcesViewModel @Inject constructor(
                     when (config.type) {
                         NetworkSourceType.SMB -> smbBrowserClient.listDirectory(config, password, relativePath)
                         NetworkSourceType.WEBDAV -> webDavBrowserClient.listDirectory(config, password, relativePath)
+                        NetworkSourceType.INTERNET_RADIO -> emptyList()
                     }
                 }
             }
