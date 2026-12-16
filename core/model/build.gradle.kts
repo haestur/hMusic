@@ -13,7 +13,7 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.kotlinx.collections.immutable)
+    api(libs.kotlinx.collections.immutable)
 
     testImplementation(libs.bundles.testing.unit)
     testRuntimeOnly(libs.junit5.engine)
