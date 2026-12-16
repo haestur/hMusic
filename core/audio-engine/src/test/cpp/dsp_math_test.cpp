@@ -87,12 +87,19 @@ void testPeakingBoostAtCenterFrequency() {
 void testSoftLimiterCeiling() {
     assert(std::abs(haudio::DspPipeline::softLimit(0.5) - 0.5) < 1e-12);
 
+    // Mild overdrive inside soft-knee region stays strictly inside (threshold, 1.0)
+    const double mildPos = haudio::DspPipeline::softLimit(0.995);
+    assert(mildPos > haudio::DspPipeline::kLimiterThresholdLinear);
+    assert(mildPos < 1.0);
+    assert(mildPos < 0.995);
+
+    // Heavy overdrive saturates safely at 0.0 dBFS without exceeding [-1.0, 1.0]
     const double highPos = haudio::DspPipeline::softLimit(3.5);
     const double highNeg = haudio::DspPipeline::softLimit(-3.5);
     assert(highPos > haudio::DspPipeline::kLimiterThresholdLinear);
-    assert(highPos < 1.0);
+    assert(highPos <= 1.0);
     assert(highNeg < -haudio::DspPipeline::kLimiterThresholdLinear);
-    assert(highNeg > -1.0);
+    assert(highNeg >= -1.0);
     assert(std::abs(highPos + highNeg) < 1e-12);
 
     haudio::DspPipeline dsp;

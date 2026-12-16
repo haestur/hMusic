@@ -178,7 +178,10 @@ double DspPipeline::softLimit(double sample) noexcept {
         return sample;
     }
     constexpr double headroom = 1.0 - kLimiterThresholdLinear;
-    const double compressed = kLimiterThresholdLinear + headroom * std::tanh((absVal - kLimiterThresholdLinear) / headroom);
+    const double compressed = std::min(
+        1.0,
+        kLimiterThresholdLinear + headroom * std::tanh((absVal - kLimiterThresholdLinear) / headroom)
+    );
     return (sample < 0.0) ? -compressed : compressed;
 }
 
