@@ -47,6 +47,13 @@ target_include_directories(
 
 target_compile_features(haudio_engine PRIVATE cxx_std_20)
 
+target_link_options(
+    haudio_engine
+    PRIVATE
+    "-Wl,-Bsymbolic"
+    "-Wl,--exclude-libs,ALL"
+)
+
 target_link_libraries(
     haudio_engine
     PRIVATE
