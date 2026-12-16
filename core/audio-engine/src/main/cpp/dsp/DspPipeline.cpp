@@ -186,6 +186,13 @@ double DspPipeline::softLimit(double sample) noexcept {
 }
 
 int16_t DspPipeline::quantizeInt16WithTpdf(double sample, uint64_t& rngState) noexcept {
+    if (sample >= 1.0) {
+        return 32767;
+    }
+    if (sample <= -1.0) {
+        return -32768;
+    }
+
     auto nextUniform = [&rngState]() noexcept -> double {
         // xorshift64*
         if (rngState == 0) {
@@ -199,10 +206,9 @@ int16_t DspPipeline::quantizeInt16WithTpdf(double sample, uint64_t& rngState) no
         return static_cast<double>(val >> 11) * (1.0 / 9007199254740992.0);
     };
 
-    const double clamped = std::clamp(sample, -1.0, 1.0);
     // TPDF dither in [-1.0, +1.0] LSB
     const double tpdf = (nextUniform() - nextUniform());
-    const double scaled = clamped * 32767.0 + tpdf;
+    const double scaled = sample * 32767.0 + tpdf;
     const long rounded = std::lround(scaled);
     return static_cast<int16_t>(std::clamp<long>(rounded, -32768L, 32767L));
 }

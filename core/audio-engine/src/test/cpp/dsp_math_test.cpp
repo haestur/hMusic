@@ -145,8 +145,15 @@ void testTpdfInt16Quantization() {
     assert(haudio::DspPipeline::quantizeInt16WithTpdf(2.5, rng) == 32767);
     assert(haudio::DspPipeline::quantizeInt16WithTpdf(-2.5, rng) == -32768);
 
-    const int16_t mid = haudio::DspPipeline::quantizeInt16WithTpdf(0.5, rng);
-    assert(mid >= 16380 && mid <= 16388);
+    const int16_t midPos = haudio::DspPipeline::quantizeInt16WithTpdf(0.5, rng);
+    const int16_t midNeg = haudio::DspPipeline::quantizeInt16WithTpdf(-0.5, rng);
+    assert(midPos >= 16380 && midPos <= 16388);
+    assert(midNeg <= -16380 && midNeg >= -16388);
+
+    for (int i = 0; i < 128; ++i) {
+        const int16_t zeroSample = haudio::DspPipeline::quantizeInt16WithTpdf(0.0, rng);
+        assert(zeroSample >= -1 && zeroSample <= 1);
+    }
 }
 
 void testLockFreeRingBufferSpsc() {
