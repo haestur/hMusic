@@ -98,7 +98,7 @@ internal class AndroidMediaSourceReader @Inject constructor(
                 val albumArtUri = if (albumId > 0L) {
                     ContentUris.withAppendedId(ALBUM_ART_URI, albumId).toString()
                 } else {
-                    null
+                    findLocalFolderCoverUri(filePath) ?: contentUri.toString()
                 }
 
                 val rawBitrateBps = cursor.getIntOrZero(bitrateCol)
@@ -176,6 +176,7 @@ internal class AndroidMediaSourceReader @Inject constructor(
 
             val dirAudioTracks = mutableListOf<Pair<String, AudioTrack>>()
             val dirCueUris = mutableListOf<Uri>()
+            var dirCoverUri: Uri? = null
 
             runCatching {
                 context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
@@ -201,6 +202,11 @@ internal class AndroidMediaSourceReader @Inject constructor(
                             continue
                         }
 
+                        if (dirCoverUri == null && isFolderCoverFileName(displayName)) {
+                            dirCoverUri = docUri
+                            continue
+                        }
+
                         if (!AudioFormatMetadataParser.isSupportedAudioFile(displayName, mimeType)) {
                             continue
                         }
@@ -218,8 +224,17 @@ internal class AndroidMediaSourceReader @Inject constructor(
                 }
             }
 
+            val resolvedDirCover = dirCoverUri?.toString()
+            val finalizedDirTracks = if (resolvedDirCover != null) {
+                dirAudioTracks.map { (name, track) ->
+                    name to track.copy(albumArtUri = resolvedDirCover)
+                }
+            } else {
+                dirAudioTracks
+            }
+
             if (dirCueUris.isEmpty()) {
-                tracks += dirAudioTracks.map { it.second }
+                tracks += finalizedDirTracks.map { it.second }
             } else {
                 val expandedTrackIds = mutableSetOf<String>()
                 dirCueUris.forEach { cueUri ->
@@ -228,15 +243,15 @@ internal class AndroidMediaSourceReader @Inject constructor(
                     }.getOrNull() ?: return@forEach
                     val cueSheet = CueSheetParser.parse(rawCue)
                     val referencedFile = cueSheet.tracks.firstOrNull()?.fileName.orEmpty()
-                    val matchedBase = dirAudioTracks.firstOrNull { (name, _) ->
+                    val matchedBase = finalizedDirTracks.firstOrNull { (name, _) ->
                         referencedFile.isNotBlank() && name.equals(referencedFile, ignoreCase = true)
-                    }?.second ?: dirAudioTracks.firstOrNull()?.second
+                    }?.second ?: finalizedDirTracks.firstOrNull()?.second
                     if (matchedBase != null && cueSheet.tracks.isNotEmpty()) {
                         expandedTrackIds += matchedBase.id
                         tracks += CueSheetParser.expandTrackWithCue(matchedBase, cueSheet)
                     }
                 }
-                dirAudioTracks.forEach { (_, t) ->
+                finalizedDirTracks.forEach { (_, t) ->
                     if (t.id !in expandedTrackIds) tracks += t
                 }
             }
@@ -279,7 +294,7 @@ internal class AndroidMediaSourceReader @Inject constructor(
             format = format,
             sizeBytes = sizeBytes,
             dateAddedEpochSec = lastModifiedMs / 1000L,
-            albumArtUri = null,
+            albumArtUri = docUri.toString(),
             sourceId = AudioTrack.LOCAL_SOURCE_ID,
         )
     }
@@ -459,11 +474,38 @@ internal class AndroidMediaSourceReader @Inject constructor(
         val bitDepth: Int,
     )
 
+    private fun findLocalFolderCoverUri(filePath: String): String? {
+        if (filePath.isBlank() || filePath.startsWith("content://")) return null
+        val parentDir = java.io.File(filePath).parentFile ?: return null
+        val cover = runCatching {
+            parentDir.listFiles()?.firstOrNull { file ->
+                file.isFile && isFolderCoverFileName(file.name)
+            }
+        }.getOrNull() ?: return null
+        return Uri.fromFile(cover).toString()
+    }
+
+    private fun isFolderCoverFileName(name: String): Boolean {
+        val lower = name.lowercase(java.util.Locale.ROOT)
+        return lower in FOLDER_COVER_NAMES
+    }
+
     private companion object {
         private const val UNKNOWN_ARTIST = "Unknown Artist"
         private const val UNKNOWN_ALBUM = "Unknown Album"
         private const val KEY_BITS_PER_SAMPLE_COMPAT = "bits-per-sample"
         private val ALBUM_ART_URI: Uri = Uri.parse("content://media/external/audio/albumart")
+        private val FOLDER_COVER_NAMES = setOf(
+            "cover.jpg",
+            "cover.jpeg",
+            "cover.png",
+            "folder.jpg",
+            "folder.jpeg",
+            "folder.png",
+            "front.jpg",
+            "front.jpeg",
+            "front.png",
+        )
     }
 }
 

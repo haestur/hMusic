@@ -108,6 +108,7 @@ public fun HAudioNavigationBar(
                 .height(68.dp),
             shape = capsuleShape,
             blurRadius = 30.dp,
+            enableBackdropBlur = true,
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -213,7 +214,9 @@ public fun HAudioGlassScaffold(
                 .fillMaxSize()
                 .hazeSource(state = screenHazeState),
         ) {
-            content(innerPadding)
+            CompositionLocalProvider(LocalHazeState provides null) {
+                content(innerPadding)
+            }
         }
     }
 }

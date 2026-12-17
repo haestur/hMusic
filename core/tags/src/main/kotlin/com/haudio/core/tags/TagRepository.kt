@@ -1,15 +1,31 @@
 package com.haudio.core.tags
 
+import android.app.RecoverableSecurityException
 import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Process
+import android.provider.MediaStore
 import com.haudio.core.model.AudioTrack
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+
+public sealed interface TagWriteOutcome {
+    public data object Success : TagWriteOutcome
+    public data class Failure(public val reason: String) : TagWriteOutcome
+    public data class NeedsPermission(public val intentSender: IntentSender) : TagWriteOutcome
+}
 
 @Singleton
 public class TagRepository @Inject constructor(
@@ -22,6 +38,27 @@ public class TagRepository @Inject constructor(
 
     public fun canEditTrack(track: AudioTrack): Boolean =
         nativeTagBridge.nativeHasTagSupport(track.filePath.ifBlank { track.uri })
+
+    public fun createBatchWritePermissionRequest(tracks: List<AudioTrack>): IntentSender? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val mediaUris = tracks.mapNotNull { track ->
+            val parsed = runCatching { Uri.parse(track.uri) }.getOrNull() ?: return@mapNotNull null
+            if (!track.uri.startsWith("content://media/", ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            val alreadyGranted = context.checkUriPermission(
+                parsed,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            ) == PackageManager.PERMISSION_GRANTED
+            parsed.takeIf { !alreadyGranted }
+        }
+        if (mediaUris.isEmpty()) return null
+        return runCatching {
+            MediaStore.createWriteRequest(context.contentResolver, mediaUris).intentSender
+        }.getOrNull()
+    }
 
     public suspend fun readTags(track: AudioTrack): AudioTagMetadata = withContext(Dispatchers.IO) {
         val localFile = resolveReadableFile(track)
@@ -64,65 +101,154 @@ public class TagRepository @Inject constructor(
     public suspend fun writeTagsAtomic(
         track: AudioTrack,
         metadata: AudioTagMetadata,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = writeTagsDetailed(track, metadata) is TagWriteOutcome.Success
+
+    public suspend fun writeTagsDetailed(
+        track: AudioTrack,
+        metadata: AudioTagMetadata,
+    ): TagWriteOutcome = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(track.uri) }.getOrNull()
+        val ext = resolveStagingExtension(track)
+
+        if (uri != null && uri.scheme.equals("content", ignoreCase = true)) {
+            val stagingFile = copyTrackToStagingFile(uri, track, ext)
+                ?: return@withContext TagWriteOutcome.Failure(
+                    "Не удалось прочитать исходный аудиофайл (${track.title})",
+                )
+            try {
+                val wrote = nativeTagBridge.nativeWriteTagsAtomic(
+                    filePath = stagingFile.absolutePath,
+                    title = metadata.title,
+                    artist = metadata.artist,
+                    album = metadata.album,
+                    albumArtist = metadata.albumArtist,
+                    year = metadata.year,
+                    genre = metadata.genre,
+                    trackNumber = metadata.trackNumber,
+                    discNumber = metadata.discNumber,
+                    comment = metadata.comment,
+                    lyrics = metadata.lyrics,
+                    artworkBytes = metadata.artworkBytes,
+                    removeArtwork = metadata.removeArtwork,
+                )
+                if (!wrote || !stagingFile.exists() || stagingFile.length() == 0L) {
+                    return@withContext TagWriteOutcome.Failure(
+                        "TagLib не смог записать теги в формат .$ext",
+                    )
+                }
+
+                val verifyRead = runCatching {
+                    nativeTagBridge.nativeReadTags(stagingFile.absolutePath)
+                }.getOrNull()
+                if (verifyRead == null || verifyRead.isEmpty()) {
+                    return@withContext TagWriteOutcome.Failure(
+                        "Ошибка верификации файла .$ext после записи тегов",
+                    )
+                }
+
+                val outcome = writeStagingFileBackToUri(uri, stagingFile)
+                if (outcome is TagWriteOutcome.Success) {
+                    scanUpdatedFilePathIfLocal(track.filePath)
+                }
+                return@withContext outcome
+            } finally {
+                stagingFile.delete()
+            }
+        }
+
         val directFile = track.filePath
             .takeIf { it.isNotBlank() && !it.startsWith("content://") }
             ?.let(::File)
             ?.takeIf { it.exists() && it.canWrite() }
+            ?: return@withContext TagWriteOutcome.Failure(
+                "Файл недоступен для прямой записи: ${track.filePath.ifBlank { track.uri }}",
+            )
 
-        if (directFile != null) {
-            return@withContext nativeTagBridge.nativeWriteTagsAtomic(
-                filePath = directFile.absolutePath,
-                title = metadata.title,
-                artist = metadata.artist,
-                album = metadata.album,
-                albumArtist = metadata.albumArtist,
-                year = metadata.year,
-                genre = metadata.genre,
-                trackNumber = metadata.trackNumber,
-                discNumber = metadata.discNumber,
-                comment = metadata.comment,
-                lyrics = metadata.lyrics,
-                artworkBytes = metadata.artworkBytes,
-                removeArtwork = metadata.removeArtwork,
+        val wrote = nativeTagBridge.nativeWriteTagsAtomic(
+            filePath = directFile.absolutePath,
+            title = metadata.title,
+            artist = metadata.artist,
+            album = metadata.album,
+            albumArtist = metadata.albumArtist,
+            year = metadata.year,
+            genre = metadata.genre,
+            trackNumber = metadata.trackNumber,
+            discNumber = metadata.discNumber,
+            comment = metadata.comment,
+            lyrics = metadata.lyrics,
+            artworkBytes = metadata.artworkBytes,
+            removeArtwork = metadata.removeArtwork,
+        )
+        if (wrote) {
+            scanUpdatedFilePathIfLocal(directFile.absolutePath)
+            TagWriteOutcome.Success
+        } else {
+            TagWriteOutcome.Failure("TagLib не смог обновить файл ${directFile.name}")
+        }
+    }
+
+    private fun writeStagingFileBackToUri(
+        uri: Uri,
+        stagingFile: File,
+    ): TagWriteOutcome {
+        return try {
+            val stream = runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")
+            }.getOrNull()
+            if (stream != null) {
+                stream.use { out ->
+                    stagingFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                    out.flush()
+                }
+                TagWriteOutcome.Success
+            } else {
+                val pfd = context.contentResolver.openFileDescriptor(uri, "rwt")
+                    ?: return TagWriteOutcome.Failure(
+                        "Система не предоставила поток записи для URI ($uri)",
+                    )
+                pfd.use { descriptor ->
+                    FileOutputStream(descriptor.fileDescriptor).use { fos ->
+                        fos.channel.truncate(0L)
+                        fos.channel.position(0L)
+                        stagingFile.inputStream().use { input ->
+                            input.copyTo(fos)
+                        }
+                        fos.fd.sync()
+                    }
+                }
+                TagWriteOutcome.Success
+            }
+        } catch (sec: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                uri.toString().startsWith("content://media/", ignoreCase = true)
+            ) {
+                val sender = runCatching {
+                    MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender
+                }.getOrNull()
+                if (sender != null) {
+                    return TagWriteOutcome.NeedsPermission(sender)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                return TagWriteOutcome.NeedsPermission(sec.userAction.actionIntent.intentSender)
+            }
+            TagWriteOutcome.Failure(
+                "Доступ к записи отклонен: ${sec.localizedMessage ?: "требуется разрешение на изменение файла"}",
+            )
+        } catch (err: Throwable) {
+            TagWriteOutcome.Failure(
+                "Ошибка перезаписи файла: ${err.localizedMessage ?: err::class.simpleName ?: "неизвестная ошибка"}",
             )
         }
+    }
 
-        // SAF / content:// URI atomic staging flow
-        val uri = runCatching { Uri.parse(track.uri) }.getOrNull() ?: return@withContext false
-        val stagingFile = copyUriToStagingFile(uri, track) ?: return@withContext false
-        try {
-            val wrote = nativeTagBridge.nativeWriteTagsAtomic(
-                filePath = stagingFile.absolutePath,
-                title = metadata.title,
-                artist = metadata.artist,
-                album = metadata.album,
-                albumArtist = metadata.albumArtist,
-                year = metadata.year,
-                genre = metadata.genre,
-                trackNumber = metadata.trackNumber,
-                discNumber = metadata.discNumber,
-                comment = metadata.comment,
-                lyrics = metadata.lyrics,
-                artworkBytes = metadata.artworkBytes,
-                removeArtwork = metadata.removeArtwork,
-            )
-            if (!wrote || !stagingFile.exists() || stagingFile.length() == 0L) {
-                return@withContext false
+    private fun scanUpdatedFilePathIfLocal(filePath: String) {
+        if (filePath.isNotBlank() && !filePath.startsWith("content://")) {
+            runCatching {
+                MediaScannerConnection.scanFile(context, arrayOf(filePath), null, null)
             }
-            val outputStream = runCatching {
-                context.contentResolver.openOutputStream(uri, "wt")
-            }.getOrNull() ?: return@withContext false
-
-            outputStream.use { out ->
-                stagingFile.inputStream().use { input ->
-                    input.copyTo(out)
-                }
-                out.flush()
-            }
-            true
-        } finally {
-            stagingFile.delete()
         }
     }
 
@@ -133,28 +259,70 @@ public class TagRepository @Inject constructor(
             ?.takeIf { it.exists() && it.canRead() }
         if (direct != null) return direct
         val uri = runCatching { Uri.parse(track.uri) }.getOrNull() ?: return null
-        return copyUriToStagingFile(uri, track)
+        return copyTrackToStagingFile(uri, track, resolveStagingExtension(track))
     }
 
-    private fun copyUriToStagingFile(
+    private fun copyTrackToStagingFile(
         uri: Uri,
         track: AudioTrack,
+        ext: String,
     ): File? = runCatching {
-        val ext = track.format.lowercase().ifBlank {
-            track.filePath.substringAfterLast('.', "mp3").lowercase()
-        }
         val dir = File(context.cacheDir, STAGING_DIR_NAME).apply { mkdirs() }
         val file = File(dir, "tag_${UUID.randomUUID()}.$ext")
-        context.contentResolver.openInputStream(uri)?.use { input ->
+        val inputStream = context.contentResolver.openInputStream(uri)
+            ?: track.filePath
+                .takeIf { it.isNotBlank() && !it.startsWith("content://") }
+                ?.let(::File)
+                ?.takeIf { it.exists() && it.canRead() }
+                ?.inputStream()
+            ?: return null
+
+        inputStream.use { input ->
             file.outputStream().use { output ->
-                input.copyTo(output)
+                input.copyTo(output, bufferSize = 32 * 1024)
                 output.flush()
             }
-        } ?: return null
+        }
         file.takeIf { it.exists() && it.length() > 0L }
     }.getOrNull()
 
-    private companion object {
+    public companion object {
         private const val STAGING_DIR_NAME = "tag_staging"
+        private val KNOWN_EXTENSIONS = setOf(
+            "flac",
+            "mp3",
+            "m4a",
+            "mp4",
+            "aac",
+            "ogg",
+            "oga",
+            "opus",
+            "wav",
+            "aiff",
+            "aif",
+            "wv",
+            "ape",
+            "wma",
+        )
+
+        public fun resolveStagingExtension(track: AudioTrack): String {
+            val fromPath = track.filePath
+                .substringAfterLast('.', missingDelimiterValue = "")
+                .substringBefore('?')
+                .lowercase(Locale.ROOT)
+                .trim()
+            if (fromPath in KNOWN_EXTENSIONS) return fromPath
+
+            return when (track.format.lowercase(Locale.ROOT).trim()) {
+                "alac", "m4a", "mp4" -> "m4a"
+                "vorbis", "ogg" -> "ogg"
+                "aiff", "aif" -> "aiff"
+                "wavpack", "wv" -> "wv"
+                else -> track.format
+                    .lowercase(Locale.ROOT)
+                    .filter(Char::isLetterOrDigit)
+                    .ifBlank { "mp3" }
+            }
+        }
     }
 }

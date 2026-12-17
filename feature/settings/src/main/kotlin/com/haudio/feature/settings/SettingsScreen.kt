@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Icon
@@ -132,6 +131,7 @@ public fun SettingsScreen(
                                 selected = prefs.visualStyle == style,
                                 onClick = { onIntent(SettingsUiIntent.SetVisualStyle(style)) },
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = styles.size),
+                                icon = {},
                                 label = {
                                     Text(
                                         text = when (style) {
@@ -154,6 +154,7 @@ public fun SettingsScreen(
                                 selected = prefs.themeMode == mode,
                                 onClick = { onIntent(SettingsUiIntent.SetThemeMode(mode)) },
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                                icon = {},
                                 label = {
                                     Text(
                                         text = when (mode) {
@@ -200,7 +201,8 @@ public fun SettingsScreen(
                                 selected = prefs.playlistGridColumns == count,
                                 onClick = { onIntent(SettingsUiIntent.SetPlaylistGridColumns(count)) },
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = columns.size),
-                                label = { Text("$count") },
+                                icon = {},
+                                label = { Text("$count", maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -249,6 +251,7 @@ public fun SettingsScreen(
                                 selected = prefs.shortTrackFilter == filter,
                                 onClick = { onIntent(SettingsUiIntent.SetShortTrackFilter(filter)) },
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = filters.size),
+                                icon = {},
                                 label = {
                                     Text(
                                         text = when (filter) {
@@ -358,6 +361,7 @@ public fun SettingsScreen(
                                 selected = prefs.replayGainMode == mode,
                                 onClick = { onIntent(SettingsUiIntent.SetReplayGainMode(mode)) },
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = rgModes.size),
+                                icon = {},
                                 label = {
                                     Text(
                                         text = when (mode) {
@@ -510,27 +514,18 @@ private fun AccentPaletteSwatch(
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(palette.previewSwatchColor())
+                .size(44.dp)
                 .then(
                     if (selected) {
-                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                        Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
                     } else {
                         Modifier
                     },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = label,
-                    tint = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.size(20.dp),
                 )
-            }
-        }
+                .padding(3.dp)
+                .clip(CircleShape)
+                .background(palette.previewSwatchColor()),
+        )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -574,6 +569,17 @@ private fun OutputModeOptionRow(
                     MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.4f)
                 },
             )
+            .then(
+                if (selected) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -582,19 +588,12 @@ private fun OutputModeOptionRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }

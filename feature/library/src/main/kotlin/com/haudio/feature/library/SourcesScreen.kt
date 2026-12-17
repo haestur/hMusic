@@ -4,9 +4,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,21 +102,40 @@ public fun SourcesScreen(
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .haudioConstrainedContentWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .height(IntrinsicSize.Min),
             ) {
                 SegmentedButton(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                     selected = state.activeTab == SourcesTab.NETWORK_DRIVES,
                     onClick = { onIntent(SourcesUiIntent.SelectTab(SourcesTab.NETWORK_DRIVES)) },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    icon = {},
                 ) {
-                    Text("SMB / WebDAV")
+                    Text(
+                        text = "SMB / WebDAV",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 SegmentedButton(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                     selected = state.activeTab == SourcesTab.RADIO,
                     onClick = { onIntent(SourcesUiIntent.SelectTab(SourcesTab.RADIO)) },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    icon = {},
                 ) {
-                    Text("Радио (ICY)")
+                    Text(
+                        text = "Радио",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 

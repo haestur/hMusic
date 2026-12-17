@@ -108,6 +108,8 @@ public class NativeAudioEngine @Inject constructor() {
 
     public external fun nativeIsUsingBitPerfect(handle: Long): Boolean
 
+    public external fun nativeGetStreamMetadata(handle: Long): String
+
     public external fun nativeUpdateDsp(
         handle: Long,
         eqEnabled: Boolean,

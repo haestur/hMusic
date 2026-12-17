@@ -71,11 +71,19 @@ public fun FoldersRoute(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri: Uri? ->
         if (treeUri != null) {
-            runCatching {
+            val readWriteGranted = runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                 )
+            }.isSuccess
+            if (!readWriteGranted) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
             }
             val displayPath = extractSafDisplayPath(treeUri)
             val folderName = displayPath.substringAfterLast('/').ifBlank { "Папка SAF" }

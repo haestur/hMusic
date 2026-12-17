@@ -10,11 +10,25 @@ plugins {
 val ciVersionCode = providers.gradleProperty("haudio.versionCode")
     .orNull
     ?.toIntOrNull()
-    ?: 1
+    ?: 100
 val ciVersionName = providers.gradleProperty("haudio.versionName")
     .orNull
     ?.takeIf { it.isNotBlank() }
-    ?: "0.1.0"
+    ?: "1.0.0"
+
+val releaseStorePath = providers.gradleProperty("android.injected.signing.store.file").orNull
+    ?: providers.environmentVariable("HAUDIO_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.gradleProperty("android.injected.signing.store.password").orNull
+    ?: providers.environmentVariable("HAUDIO_KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.gradleProperty("android.injected.signing.key.alias").orNull
+    ?: providers.environmentVariable("HAUDIO_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.gradleProperty("android.injected.signing.key.password").orNull
+    ?: providers.environmentVariable("HAUDIO_KEY_PASSWORD").orNull
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+    file(releaseStorePath).exists() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "com.haudio"
@@ -34,10 +48,27 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning && !releaseStorePath.isNullOrBlank()) {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            isMinifyEnabled = false
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -101,6 +132,7 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.navigation.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.bundles.compose)

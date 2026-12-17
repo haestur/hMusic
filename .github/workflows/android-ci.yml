@@ -106,7 +106,7 @@ jobs:
         run: ./gradlew testDebugUnitTest lintDebug
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug -Phaudio.versionCode=${{ github.run_number }}
+        run: ./gradlew assembleDebug -Phaudio.versionCode=$((100 + ${{ github.run_number }}))
 
       - name: Prepare Release APK
         id: prepare-release
@@ -120,13 +120,18 @@ jobs:
           MODE="${{ steps.release-meta.outputs.mode }}"
           TAG="${{ steps.release-meta.outputs.release_tag }}"
           VERSION_NAME="${{ steps.release-meta.outputs.version_name }}"
+          VERSION_CODE=$((100 + ${{ github.run_number }}))
           mkdir -p build/release-apks
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            HAUDIO_KEYSTORE_PATH="$PWD/app/release.keystore" \
+            HAUDIO_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
+            HAUDIO_KEY_ALIAS="$KEY_ALIAS" \
+            HAUDIO_KEY_PASSWORD="$KEY_PASSWORD" \
             ./gradlew assembleRelease \
               -Phaudio.versionName="${VERSION_NAME}" \
-              -Phaudio.versionCode=${{ github.run_number }} \
+              -Phaudio.versionCode="${VERSION_CODE}" \
               -Pandroid.injected.signing.store.file="$PWD/app/release.keystore" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
@@ -140,9 +145,10 @@ jobs:
             fi
             PRERELEASE="false"
           else
+            echo "::warning::Секреты KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD не заданы — собирается Debug APK. Для бесшовных обновлений поверх старых версий добавьте постоянный keystore в Secrets репозитория."
             ./gradlew assembleDebug \
               -Phaudio.versionName="${VERSION_NAME}" \
-              -Phaudio.versionCode=${{ github.run_number }}
+              -Phaudio.versionCode="${VERSION_CODE}"
             SOURCE_APK="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
             if [ "$MODE" = "latest" ]; then
               TARGET_NAME="hAudio-latest-debug.apk"

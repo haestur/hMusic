@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -293,13 +292,19 @@ fun HAudioAppRoot(
                             .weight(1f)
                             .fillMaxSize(),
                     ) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = MainTab.LIBRARY.route,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .hazeSource(state = hazeState),
-                ) {
+                        val navSourceModifier = if (isTopLevelRoute || showMiniPlayer) {
+                            Modifier.hazeSource(state = hazeState)
+                        } else {
+                            Modifier
+                        }
+                        CompositionLocalProvider(LocalHazeState provides null) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = MainTab.LIBRARY.route,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(navSourceModifier),
+                            ) {
                     composable(route = MainTab.LIBRARY.route) {
                         LibraryRoute(
                             onAlbumClick = { albumId ->
@@ -528,6 +533,7 @@ fun HAudioAppRoot(
                         )
                     }
                 }
+                        }
 
                 if (isTopLevelRoute) {
                     val activeEntry = navBackStackEntry
@@ -664,17 +670,6 @@ private fun LibraryOverflowMenu(
                                 MaterialTheme.colorScheme.onSurface
                             },
                         )
-                    },
-                    trailingIcon = if (order == currentSortOrder) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    } else {
-                        null
                     },
                     onClick = {
                         expanded = false

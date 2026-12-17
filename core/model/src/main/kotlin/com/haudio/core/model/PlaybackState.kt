@@ -19,6 +19,15 @@ public data class SleepTimerState(
 }
 
 @Serializable
+public data class PlaybackSessionSnapshot(
+    public val queueTrackIds: List<String> = emptyList(),
+    public val currentIndex: Int = 0,
+    public val positionMs: Long = 0L,
+    public val repeatMode: RepeatMode = RepeatMode.OFF,
+    public val shuffleEnabled: Boolean = false,
+)
+
+@Serializable
 public data class PlaybackState(
     public val currentTrack: AudioTrack? = null,
     public val queue: List<AudioTrack> = emptyList(),

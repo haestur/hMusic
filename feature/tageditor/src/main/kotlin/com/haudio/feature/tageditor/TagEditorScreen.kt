@@ -1,8 +1,10 @@
 package com.haudio.feature.tageditor
 
+import android.app.Activity
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -36,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -73,6 +76,21 @@ public fun TagEditorRoute(
                 viewModel.onIntent(TagEditorUiIntent.ReplaceArtwork(bytes))
             }
         }
+    }
+
+    val writePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.onIntent(TagEditorUiIntent.WritePermissionGranted)
+        } else {
+            viewModel.onIntent(TagEditorUiIntent.WritePermissionDenied())
+        }
+    }
+
+    LaunchedEffect(state.pendingWritePermissionSender) {
+        val sender = state.pendingWritePermissionSender ?: return@LaunchedEffect
+        writePermissionLauncher.launch(IntentSenderRequest.Builder(sender).build())
     }
 
     TagEditorScreen(

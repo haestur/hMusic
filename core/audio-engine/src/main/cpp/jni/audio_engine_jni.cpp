@@ -308,6 +308,27 @@ Java_com_haudio_core_audioengine_NativeAudioEngine_nativeIsUsingBitPerfect(
     return (engine != nullptr && engine->isUsingBitPerfectOutput()) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_haudio_core_audioengine_NativeAudioEngine_nativeGetStreamMetadata(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jlong handle
+) {
+    auto* engine = reinterpret_cast<haudio::OboeAudioEngine*>(handle);
+    if (engine == nullptr) {
+        return env->NewStringUTF("");
+    }
+    const haudio::DecodedStreamInfo info = engine->getStreamInfo();
+    std::ostringstream out;
+    out << info.codecName << '|'
+        << info.sampleRateHz << '|'
+        << info.bitDepth << '|'
+        << info.channels << '|'
+        << info.bitrateKbps << '|'
+        << info.durationMs;
+    return env->NewStringUTF(out.str().c_str());
+}
+
 JNIEXPORT void JNICALL
 Java_com_haudio_core_audioengine_NativeAudioEngine_nativeUpdateDsp(
     JNIEnv* env,

@@ -244,6 +244,9 @@ bool FFmpegDecoder::openFd(int fd) {
 
     int32_t bitDepth = isDsdCodec ? 1 : stream->codecpar->bits_per_raw_sample;
     if (bitDepth <= 0) {
+        bitDepth = codecCtx_->bits_per_raw_sample;
+    }
+    if (bitDepth <= 0) {
         bitDepth = stream->codecpar->bits_per_coded_sample;
     }
     if (bitDepth <= 0) {

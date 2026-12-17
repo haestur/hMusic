@@ -1,5 +1,6 @@
 package com.haudio.feature.tageditor
 
+import android.content.IntentSender
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -10,6 +11,7 @@ import com.haudio.core.database.entity.TrackEntity
 import com.haudio.core.model.Album
 import com.haudio.core.tags.AudioTagMetadata
 import com.haudio.core.tags.TagRepository
+import com.haudio.core.tags.TagWriteOutcome
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -23,6 +25,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -40,6 +44,7 @@ class TagEditorViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         every { tagRepository.backendInfo() } returns "TagLib 1.13.1"
+        every { tagRepository.createBatchWritePermissionRequest(any()) } returns null
     }
 
     @AfterEach
@@ -60,7 +65,7 @@ class TagEditorViewModelTest {
             genre = "Electronic",
             lyrics = "Line 1",
         )
-        coEvery { tagRepository.writeTagsAtomic(any(), any()) } returns true
+        coEvery { tagRepository.writeTagsDetailed(any(), any()) } returns TagWriteOutcome.Success
 
         val viewModel = createViewModel(trackId = "t1")
 
@@ -79,7 +84,7 @@ class TagEditorViewModelTest {
             assertTrue(saved.saveResultMessage?.contains("Сохранено атомарно (1 трек.)") == true)
 
             coVerify(exactly = 1) {
-                tagRepository.writeTagsAtomic(
+                tagRepository.writeTagsDetailed(
                     match { it.id == "t1" },
                     match { it.title == "New Title" && it.year == 2024 && it.lyrics == "Updated Lyrics" },
                 )
@@ -104,7 +109,7 @@ class TagEditorViewModelTest {
             album = "Shared Album",
             year = 2022,
         )
-        coEvery { tagRepository.writeTagsAtomic(any(), any()) } returns true
+        coEvery { tagRepository.writeTagsDetailed(any(), any()) } returns TagWriteOutcome.Success
 
         val viewModel = createViewModel(albumId = albumId)
 
@@ -119,7 +124,7 @@ class TagEditorViewModelTest {
             val saved = expectMostRecentItem()
             assertTrue(saved.saveResultMessage?.contains("2 трек.") == true)
 
-            coVerify(exactly = 2) { tagRepository.writeTagsAtomic(any(), match { it.genre == "Post-Rock" }) }
+            coVerify(exactly = 2) { tagRepository.writeTagsDetailed(any(), match { it.genre == "Post-Rock" }) }
             coVerify(exactly = 1) {
                 trackDao.upsertAll(
                     match { list ->
@@ -127,6 +132,42 @@ class TagEditorViewModelTest {
                     },
                 )
             }
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `requests MediaStore write permission retries on grant and reports denial`() = runTest(testDispatcher) {
+        val entity = sampleTrackEntity("t1", "Locked Song", "Artist", "Album")
+        val mockSender: IntentSender = mockk(relaxed = true)
+        coEvery { trackDao.getTrackById("t1") } returns entity
+        coEvery { tagRepository.readTags(any()) } returns AudioTagMetadata(
+            title = "Locked Song",
+            artist = "Artist",
+            album = "Album",
+        )
+        every { tagRepository.createBatchWritePermissionRequest(any()) } returns mockSender
+        coEvery { tagRepository.writeTagsDetailed(any(), any()) } returns TagWriteOutcome.Success
+
+        val viewModel = createViewModel(trackId = "t1")
+
+        viewModel.uiState.test {
+            expectMostRecentItem()
+
+            viewModel.onIntent(TagEditorUiIntent.Save)
+            val awaitingPermission = expectMostRecentItem()
+            assertNotNull(awaitingPermission.pendingWritePermissionSender)
+
+            viewModel.onIntent(TagEditorUiIntent.WritePermissionDenied())
+            val denied = expectMostRecentItem()
+            assertNull(denied.pendingWritePermissionSender)
+            assertEquals("Доступ к записи отклонен пользователем", denied.saveResultMessage)
+
+            viewModel.onIntent(TagEditorUiIntent.WritePermissionGranted)
+            val retried = expectMostRecentItem()
+            assertNull(retried.pendingWritePermissionSender)
+            assertTrue(retried.saveResultMessage?.contains("Сохранено атомарно (1 трек.)") == true)
 
             cancelAndIgnoreRemainingEvents()
         }

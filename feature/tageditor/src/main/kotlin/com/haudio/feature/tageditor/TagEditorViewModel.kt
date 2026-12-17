@@ -1,5 +1,6 @@
 package com.haudio.feature.tageditor
 
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.Immutable
@@ -13,6 +14,7 @@ import com.haudio.core.model.Album
 import com.haudio.core.model.AudioTrack
 import com.haudio.core.tags.AudioTagMetadata
 import com.haudio.core.tags.TagRepository
+import com.haudio.core.tags.TagWriteOutcome
 import com.haudio.feature.tageditor.di.TagEditorIoDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
@@ -51,6 +53,7 @@ public data class TagEditorUiState(
     public val isLoading: Boolean = true,
     public val isSaving: Boolean = false,
     public val saveResultMessage: String? = null,
+    public val pendingWritePermissionSender: IntentSender? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -74,6 +77,7 @@ public data class TagEditorUiState(
             isLoading == other.isLoading &&
             isSaving == other.isSaving &&
             saveResultMessage == other.saveResultMessage &&
+            pendingWritePermissionSender == other.pendingWritePermissionSender &&
             artworkBytes.contentEquals(other.artworkBytes)
     }
 
@@ -97,6 +101,7 @@ public data class TagEditorUiState(
         result = 31 * result + isLoading.hashCode()
         result = 31 * result + isSaving.hashCode()
         result = 31 * result + (saveResultMessage?.hashCode() ?: 0)
+        result = 31 * result + (pendingWritePermissionSender?.hashCode() ?: 0)
         result = 31 * result + (artworkBytes?.contentHashCode() ?: 0)
         return result
     }
@@ -123,6 +128,10 @@ public sealed interface TagEditorUiIntent {
     public data object RemoveArtwork : TagEditorUiIntent
     public data class SetCompressArtwork(public val compress: Boolean) : TagEditorUiIntent
     public data object Save : TagEditorUiIntent
+    public data object WritePermissionGranted : TagEditorUiIntent
+    public data class WritePermissionDenied(
+        public val message: String = "Доступ к записи отклонен пользователем",
+    ) : TagEditorUiIntent
     public data object DismissMessage : TagEditorUiIntent
 }
 
@@ -187,7 +196,20 @@ public class TagEditorViewModel @Inject constructor(
                 it.copy(compressArtwork = intent.compress)
             }
 
-            TagEditorUiIntent.Save -> saveAll()
+            TagEditorUiIntent.Save -> saveAll(permissionAlreadyRequested = false)
+            TagEditorUiIntent.WritePermissionGranted -> {
+                _uiState.update { it.copy(pendingWritePermissionSender = null) }
+                saveAll(permissionAlreadyRequested = true)
+            }
+
+            is TagEditorUiIntent.WritePermissionDenied -> _uiState.update {
+                it.copy(
+                    pendingWritePermissionSender = null,
+                    isSaving = false,
+                    saveResultMessage = intent.message,
+                )
+            }
+
             TagEditorUiIntent.DismissMessage -> _uiState.update { it.copy(saveResultMessage = null) }
         }
     }
@@ -239,12 +261,34 @@ public class TagEditorViewModel @Inject constructor(
         }
     }
 
-    private fun saveAll() {
+    private fun saveAll(permissionAlreadyRequested: Boolean = false) {
         val current = _uiState.value
         if (current.targetTracks.isEmpty() || current.isSaving) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, saveResultMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isSaving = true,
+                    saveResultMessage = null,
+                    pendingWritePermissionSender = null,
+                )
+            }
+
+            if (!permissionAlreadyRequested) {
+                val batchSender = withContext(ioDispatcher) {
+                    tagRepository.createBatchWritePermissionRequest(current.targetTracks)
+                }
+                if (batchSender != null) {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            pendingWritePermissionSender = batchSender,
+                        )
+                    }
+                    return@launch
+                }
+            }
+
             val yearInt = current.yearText.toIntOrNull() ?: 0
             val discInt = current.discNumberText.toIntOrNull() ?: 0
             val singleTrackNum = current.trackNumberText.toIntOrNull() ?: 0
@@ -259,10 +303,12 @@ public class TagEditorViewModel @Inject constructor(
             }
 
             var successCount = 0
+            var requestedPermissionSender: IntentSender? = null
+            val failureReasons = mutableListOf<String>()
             val updatedDbTracks = mutableListOf<AudioTrack>()
 
             withContext(ioDispatcher) {
-                current.targetTracks.forEach { track ->
+                for (track in current.targetTracks) {
                     val meta = AudioTagMetadata(
                         title = if (current.isBatchMode) track.title else current.title,
                         artist = current.artist,
@@ -277,25 +323,53 @@ public class TagEditorViewModel @Inject constructor(
                         artworkBytes = finalArtworkBytes,
                         removeArtwork = current.removeArtwork,
                     )
-                    val ok = tagRepository.writeTagsAtomic(track, meta)
-                    if (ok) {
-                        successCount++
-                        updatedDbTracks += track.copy(
-                            title = meta.title.ifBlank { track.title },
-                            artist = meta.artist.ifBlank { track.artist },
-                            album = meta.album.ifBlank { track.album },
-                            albumArtist = meta.albumArtist,
-                            year = meta.year,
-                            genre = meta.genre,
-                            trackNumber = meta.trackNumber,
-                            discNumber = meta.discNumber,
-                            albumArtUri = if (current.removeArtwork) null else track.albumArtUri,
-                        )
+                    when (val outcome = tagRepository.writeTagsDetailed(track, meta)) {
+                        TagWriteOutcome.Success -> {
+                            successCount++
+                            updatedDbTracks += track.copy(
+                                title = meta.title.ifBlank { track.title },
+                                artist = meta.artist.ifBlank { track.artist },
+                                album = meta.album.ifBlank { track.album },
+                                albumArtist = meta.albumArtist,
+                                year = meta.year,
+                                genre = meta.genre,
+                                trackNumber = meta.trackNumber,
+                                discNumber = meta.discNumber,
+                                albumArtUri = when {
+                                    current.removeArtwork -> null
+                                    finalArtworkBytes != null -> track.uri
+                                    else -> track.albumArtUri
+                                },
+                            )
+                        }
+
+                        is TagWriteOutcome.NeedsPermission -> {
+                            if (!permissionAlreadyRequested) {
+                                requestedPermissionSender = outcome.intentSender
+                                break
+                            } else {
+                                failureReasons += "Нет системного разрешения на запись файла ${track.title}"
+                            }
+                        }
+
+                        is TagWriteOutcome.Failure -> {
+                            failureReasons += outcome.reason
+                        }
                     }
                 }
                 if (updatedDbTracks.isNotEmpty()) {
                     trackDao.upsertAll(updatedDbTracks.map { it.toEntity() })
                 }
+            }
+
+            if (requestedPermissionSender != null) {
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        pendingWritePermissionSender = requestedPermissionSender,
+                    )
+                }
+                return@launch
             }
 
             _uiState.update {
@@ -308,10 +382,15 @@ public class TagEditorViewModel @Inject constructor(
                     },
                     artworkBytes = finalArtworkBytes,
                     artworkInfo = describeArtworkBytes(finalArtworkBytes),
-                    saveResultMessage = if (successCount == current.targetTracks.size) {
-                        "Сохранено атомарно ($successCount трек.)"
-                    } else {
-                        "Сохранено $successCount из ${current.targetTracks.size} (проверьте права доступа к файлу)"
+                    saveResultMessage = when {
+                        successCount == current.targetTracks.size ->
+                            "Сохранено атомарно ($successCount трек.)"
+
+                        failureReasons.isNotEmpty() ->
+                            "Ошибка сохранения: ${failureReasons.first()}"
+
+                        else ->
+                            "Сохранено $successCount из ${current.targetTracks.size}"
                     },
                 )
             }

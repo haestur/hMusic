@@ -1,11 +1,22 @@
 # ProGuard / R8 rules for hAudio
 
-# Keep JNI entry points and native classes
+# Keep JNI entry points, callbacks, and native bridges
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
 -keep class com.haudio.core.audioengine.NativeAudioEngine { *; }
+-keep class com.haudio.core.audioengine.ProbedStreamMetadata { *; }
+-keep class com.haudio.core.audioengine.DecodedAnalysisChunk { *; }
 -keep class com.haudio.core.tags.NativeTagBridge { *; }
+-keep class com.haudio.core.tags.AudioTagMetadata { *; }
+
+# Keep Android Auto ContentProvider, MediaLibraryService, Widget, and QS Tile entry points
+-keep class com.haudio.playback.HAudioPlaybackService { *; }
+-keep class com.haudio.playback.AlbumArtContentProvider { *; }
+-keep class com.haudio.widget.HAudioWidgetReceiver { *; }
+-keep class com.haudio.widget.HAudioWidget { *; }
+-keep class com.haudio.widget.Widget*Action { *; }
+-keep class com.haudio.tile.HAudioTileService { *; }
 
 # Hilt / Dagger
 -keep class dagger.hilt.** { *; }
@@ -13,14 +24,14 @@
 -keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$FragmentContextWrapper { *; }
 -dontwarn dagger.hilt.**
 
-# Room
+# Room Database
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class * { *; }
 -keep @androidx.room.Dao interface * { *; }
 -dontwarn androidx.room.paging.**
 
 # Kotlinx Serialization
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -40,7 +51,21 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
-# Optional desktop/JVM references in SMBJ, Sardine, Ktor, BouncyCastle, and Netty
+# Haze (Liquid Glass backdrop blur)
+-keep class dev.chrisbanes.haze.** { *; }
+-dontwarn dev.chrisbanes.haze.**
+
+# Jetpack Glance
+-keep class androidx.glance.** { *; }
+-dontwarn androidx.glance.**
+
+# SMBJ, Sardine-Android, SimpleXML, Ktor, OkHttp, Conscrypt, BouncyCastle
+-keep class com.hierynomus.** { *; }
+-keep class com.thegrizzlylabs.** { *; }
+-keep class org.simpleframework.xml.** { *; }
+-dontwarn com.hierynomus.**
+-dontwarn com.thegrizzlylabs.**
+-dontwarn org.simpleframework.xml.**
 -dontwarn org.ietf.jgss.**
 -dontwarn javax.naming.**
 -dontwarn javax.security.sasl.**
@@ -51,4 +76,5 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
 -dontwarn sun.misc.Unsafe

@@ -60,6 +60,30 @@ public interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
     public suspend fun getTrackById(id: String): TrackEntity?
 
+    @Query("SELECT * FROM tracks WHERE uri = :uri LIMIT 1")
+    public suspend fun getTrackByUri(uri: String): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE album_art_uri = :artUri LIMIT 1")
+    public suspend fun getTrackByAlbumArtUri(artUri: String): TrackEntity?
+
+    @Query(
+        """
+        UPDATE tracks
+        SET format = CASE WHEN :format <> '' THEN :format ELSE format END,
+            sample_rate_hz = CASE WHEN :sampleRateHz > 0 THEN :sampleRateHz ELSE sample_rate_hz END,
+            bit_depth = CASE WHEN :bitDepth > 0 THEN :bitDepth ELSE bit_depth END,
+            bitrate_kbps = CASE WHEN :bitrateKbps > 0 THEN :bitrateKbps ELSE bitrate_kbps END
+        WHERE id = :id
+        """,
+    )
+    public suspend fun updateTechnicalMetadata(
+        id: String,
+        format: String,
+        sampleRateHz: Int,
+        bitDepth: Int,
+        bitrateKbps: Int,
+    )
+
     @Query(
         """
         SELECT * FROM tracks

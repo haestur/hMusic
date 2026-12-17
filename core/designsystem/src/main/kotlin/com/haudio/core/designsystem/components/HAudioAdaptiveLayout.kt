@@ -140,6 +140,7 @@ public fun HAudioNavigationRail(
                 .width(76.dp),
             shape = capsuleShape,
             blurRadius = 32.dp,
+            enableBackdropBlur = true,
         ) {
             Column(
                 modifier = Modifier

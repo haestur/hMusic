@@ -8,6 +8,7 @@ import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -23,6 +24,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.haudio.core.audioengine.AudioEngineController
 import com.haudio.core.audioengine.BitPerfectAudioHelper
+import com.haudio.core.audioengine.ProbedStreamMetadata
 import com.haudio.core.audioengine.UsbDacManager
 import com.haudio.core.model.AudioOutputMode
 import com.haudio.core.model.AudioTrack
@@ -49,6 +51,7 @@ class HAudioNativePlayer(
     private val usbDacManager: UsbDacManager,
     private val resolveTrackMetadata: suspend (mediaId: String, uri: Uri?) -> AudioTrack?,
     private val remoteStreamResolver: RemoteStreamResolver? = null,
+    private val onStreamMetadataResolved: (suspend (mediaId: String, format: String, sampleRateHz: Int, bitDepth: Int, bitrateKbps: Int) -> Unit)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
@@ -535,7 +538,25 @@ class HAudioNativePlayer(
                         val decodedDuration = audioEngineController.getDurationMs()
                             .takeIf { it > 0L }
                             ?: entry.durationMs
-                        OpenResult.Success(decodedDuration)
+                        val probed = audioEngineController.getOpenStreamMetadata()
+                        val resolvedFormat = resolveFormatLabel(
+                            codecName = probed?.codecName.orEmpty(),
+                            existingFormat = domainTrack?.format.orEmpty(),
+                        )
+                        if (probed != null) {
+                            onStreamMetadataResolved?.invoke(
+                                entry.mediaItem.mediaId,
+                                resolvedFormat,
+                                probed.sampleRateHz,
+                                probed.bitDepth,
+                                probed.bitrateKbps,
+                            )
+                        }
+                        OpenResult.Success(
+                            durationMs = decodedDuration,
+                            probed = probed,
+                            resolvedFormat = resolvedFormat,
+                        )
                     }
                 }
 
@@ -543,7 +564,16 @@ class HAudioNativePlayer(
                     is OpenResult.Success -> {
                         val updatedIndex = queue.indexOfFirst { it.uid == entry.uid }
                         if (updatedIndex >= 0) {
-                            queue[updatedIndex] = queue[updatedIndex].copy(durationMs = openResult.durationMs)
+                            val existingEntry = queue[updatedIndex]
+                            val updatedItem = mergeStreamExtrasIntoMediaItem(
+                                item = existingEntry.mediaItem,
+                                format = openResult.resolvedFormat,
+                                probed = openResult.probed,
+                            )
+                            queue[updatedIndex] = existingEntry.copy(
+                                mediaItem = updatedItem,
+                                durationMs = openResult.durationMs,
+                            )
                             currentIndex = updatedIndex
                             loadedEntryUid = entry.uid
                             pendingPositionMs = startPosMs
@@ -748,8 +778,27 @@ class HAudioNativePlayer(
                         loadedEntryUid = queue[nextIdx].uid
                         queuedNextUid = null
                         val newDur = audioEngineController.getDurationMs()
-                        if (newDur > 0L) {
-                            queue[nextIdx] = queue[nextIdx].copy(durationMs = newDur)
+                        val probed = audioEngineController.getOpenStreamMetadata()
+                        val resolvedFormat = resolveFormatLabel(probed?.codecName.orEmpty(), "")
+                        val updatedItem = mergeStreamExtrasIntoMediaItem(
+                            item = queue[nextIdx].mediaItem,
+                            format = resolvedFormat,
+                            probed = probed,
+                        )
+                        queue[nextIdx] = queue[nextIdx].copy(
+                            mediaItem = updatedItem,
+                            durationMs = if (newDur > 0L) newDur else queue[nextIdx].durationMs,
+                        )
+                        if (probed != null) {
+                            scope.launch(ioDispatcher) {
+                                onStreamMetadataResolved?.invoke(
+                                    updatedItem.mediaId,
+                                    resolvedFormat,
+                                    probed.sampleRateHz,
+                                    probed.bitDepth,
+                                    probed.bitrateKbps,
+                                )
+                            }
                         }
                         invalidateState()
                         scheduleGaplessNextIfNeeded()
@@ -888,12 +937,58 @@ class HAudioNativePlayer(
 
     private fun nextUid(): String = "entry_${nextEntryUid++}"
 
+    private fun resolveFormatLabel(codecName: String, existingFormat: String): String {
+        val lower = codecName.lowercase()
+        return when {
+            lower == "alac" -> "ALAC"
+            lower == "flac" -> "FLAC"
+            lower.startsWith("dsd_") -> "DSD"
+            lower == "wavpack" -> "WV"
+            lower == "ape" -> "APE"
+            lower.startsWith("pcm_") -> if (existingFormat.equals("AIFF", ignoreCase = true)) "AIFF" else "WAV"
+            lower == "opus" -> "OPUS"
+            lower == "vorbis" -> "OGG"
+            lower == "aac" -> if (existingFormat.equals("M4A", ignoreCase = true)) "M4A" else "AAC"
+            else -> existingFormat
+        }
+    }
+
+    private fun mergeStreamExtrasIntoMediaItem(
+        item: MediaItem,
+        format: String,
+        probed: ProbedStreamMetadata?,
+    ): MediaItem {
+        if (probed == null && format.isBlank()) return item
+        val meta = item.mediaMetadata
+        val mergedExtras = Bundle(meta.extras ?: Bundle()).apply {
+            if (format.isNotBlank()) putString(EXTRA_FORMAT, format)
+            if (probed != null) {
+                if (probed.sampleRateHz > 0) putInt(EXTRA_SAMPLE_RATE, probed.sampleRateHz)
+                if (probed.bitDepth > 0) putInt(EXTRA_BIT_DEPTH, probed.bitDepth)
+                if (probed.bitrateKbps > 0) putInt(EXTRA_BITRATE, probed.bitrateKbps)
+            }
+        }
+        return item.buildUpon()
+            .setMediaMetadata(meta.buildUpon().setExtras(mergedExtras).build())
+            .build()
+    }
+
     private sealed interface OpenResult {
-        data class Success(val durationMs: Long) : OpenResult
+        data class Success(
+            val durationMs: Long,
+            val probed: ProbedStreamMetadata? = null,
+            val resolvedFormat: String = "",
+        ) : OpenResult
+
         data object Failed : OpenResult
     }
 
-    private companion object {
+    companion object {
+        const val EXTRA_FORMAT = "haudio_format"
+        const val EXTRA_SAMPLE_RATE = "haudio_sample_rate"
+        const val EXTRA_BIT_DEPTH = "haudio_bit_depth"
+        const val EXTRA_BITRATE = "haudio_bitrate"
+
         private const val MONITOR_INTERVAL_MS = 200L
 
         private val AVAILABLE_COMMANDS = Player.Commands.Builder()

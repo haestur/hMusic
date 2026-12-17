@@ -14,7 +14,10 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.haudio.core.audioengine.PlaybackController
+import com.haudio.core.database.dao.TrackDao
+import com.haudio.core.database.mapper.toDomain
 import com.haudio.core.model.AudioTrack
+import com.haudio.core.model.PlaybackSessionSnapshot
 import com.haudio.core.model.PlaybackState
 import com.haudio.core.model.RepeatMode
 import com.haudio.core.model.SleepTimerState
@@ -31,12 +34,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class Media3PlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val trackDao: TrackDao,
+    private val sessionRepository: DataStorePlaybackSessionRepository,
 ) : PlaybackController {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -51,7 +57,10 @@ class Media3PlaybackController @Inject constructor(
     private var pendingCommand: ((MediaController) -> Unit)? = null
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var persistSessionJob: Job? = null
     private var currentQueue: List<AudioTrack> = emptyList()
+    private var restoredStartIndex: Int = 0
+    private var restoredStartPositionMs: Long = 0L
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -60,6 +69,7 @@ class Media3PlaybackController @Inject constructor(
                 startPositionTicker()
             } else {
                 stopPositionTicker()
+                schedulePersistSession()
             }
         }
 
@@ -72,6 +82,11 @@ class Media3PlaybackController @Inject constructor(
                 _sleepTimerState.value = SleepTimerState()
             }
             syncFromController()
+            schedulePersistSession()
+        }
+
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            syncFromController()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -80,10 +95,12 @@ class Media3PlaybackController @Inject constructor(
 
         override fun onRepeatModeChanged(repeatMode: Int) {
             syncFromController()
+            schedulePersistSession()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
             syncFromController()
+            schedulePersistSession()
         }
 
         @OptIn(UnstableApi::class)
@@ -93,6 +110,7 @@ class Media3PlaybackController @Inject constructor(
     }
 
     init {
+        restoreLastSession()
         connectController()
     }
 
@@ -112,6 +130,7 @@ class Media3PlaybackController @Inject constructor(
             mediaController.prepare()
             mediaController.play()
             syncFromController()
+            schedulePersistSession()
         }
     }
 
@@ -163,6 +182,7 @@ class Media3PlaybackController @Inject constructor(
             val clamped = positionMs.coerceAtLeast(0L)
             mediaController.seekTo(clamped)
             _state.update { it.copy(positionMs = clamped) }
+            schedulePersistSession()
         }
     }
 
@@ -278,9 +298,16 @@ class Media3PlaybackController @Inject constructor(
                 runCatching { future.get() }.onSuccess { mediaController ->
                     controller = mediaController
                     mediaController.addListener(playerListener)
-                    syncFromController()
-                    pendingCommand?.invoke(mediaController)
+                    val pending = pendingCommand
                     pendingCommand = null
+                    if (pending != null) {
+                        syncFromController()
+                        pending.invoke(mediaController)
+                    } else if (currentQueue.isNotEmpty() && mediaController.mediaItemCount == 0) {
+                        applyRestoredQueueToController(mediaController)
+                    } else {
+                        syncFromController()
+                    }
                 }
             },
             ContextCompat.getMainExecutor(context),
@@ -302,6 +329,7 @@ class Media3PlaybackController @Inject constructor(
     private fun startPositionTicker() {
         if (positionTickerJob?.isActive == true) return
         positionTickerJob = scope.launch {
+            var tickCount = 0
             while (isActive) {
                 val active = controller
                 if (active != null && active.isPlaying) {
@@ -313,6 +341,10 @@ class Media3PlaybackController @Inject constructor(
                             positionMs = active.currentPosition.coerceAtLeast(0L),
                             durationMs = duration,
                         )
+                    }
+                    tickCount++
+                    if (tickCount % 8 == 0) {
+                        schedulePersistSession()
                     }
                 }
                 delay(POSITION_UPDATE_INTERVAL_MS)
@@ -328,7 +360,26 @@ class Media3PlaybackController @Inject constructor(
     private fun syncFromController() {
         val active = controller ?: return
         val index = active.currentMediaItemIndex
-        val track = currentQueue.getOrNull(index)
+        val rawTrack = currentQueue.getOrNull(index)
+        val extras = active.currentMediaItem?.mediaMetadata?.extras
+        val track = if (rawTrack != null && extras != null) {
+            val resolvedFormat = extras.getString(HAudioNativePlayer.EXTRA_FORMAT).orEmpty()
+            val resolvedRate = extras.getInt(HAudioNativePlayer.EXTRA_SAMPLE_RATE, 0)
+            val resolvedDepth = extras.getInt(HAudioNativePlayer.EXTRA_BIT_DEPTH, 0)
+            val resolvedBitrate = extras.getInt(HAudioNativePlayer.EXTRA_BITRATE, 0)
+            val updatedTrack = rawTrack.copy(
+                format = resolvedFormat.ifBlank { rawTrack.format },
+                sampleRateHz = if (resolvedRate > 0) resolvedRate else rawTrack.sampleRateHz,
+                bitDepth = if (resolvedDepth > 0) resolvedDepth else rawTrack.bitDepth,
+                bitrateKbps = if (resolvedBitrate > 0) resolvedBitrate else rawTrack.bitrateKbps,
+            )
+            if (updatedTrack != rawTrack && index in currentQueue.indices) {
+                currentQueue = currentQueue.toMutableList().apply { set(index, updatedTrack) }
+            }
+            updatedTrack
+        } else {
+            rawTrack
+        }
         val duration = active.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             ?: track?.durationMs
             ?: 0L
@@ -357,6 +408,87 @@ class Media3PlaybackController @Inject constructor(
         )
     }
 
+    private fun restoreLastSession() {
+        scope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                sessionRepository.loadSnapshot()
+            } ?: return@launch
+
+            if (snapshot.queueTrackIds.isEmpty()) return@launch
+            val resolvedTracks = withContext(Dispatchers.IO) {
+                snapshot.queueTrackIds.mapNotNull { id -> trackDao.getTrackById(id)?.toDomain() }
+            }
+            if (resolvedTracks.isEmpty() || currentQueue.isNotEmpty()) return@launch
+
+            val safeIdx = snapshot.currentIndex.coerceIn(0, resolvedTracks.lastIndex)
+            val current = resolvedTracks[safeIdx]
+            val safePos = snapshot.positionMs.coerceIn(0L, current.durationMs.coerceAtLeast(0L))
+
+            currentQueue = resolvedTracks
+            restoredStartIndex = safeIdx
+            restoredStartPositionMs = safePos
+
+            _state.value = PlaybackState(
+                currentTrack = current,
+                queue = resolvedTracks,
+                currentIndex = safeIdx,
+                isPlaying = false,
+                positionMs = safePos,
+                durationMs = current.durationMs,
+                repeatMode = snapshot.repeatMode,
+                shuffleEnabled = snapshot.shuffleEnabled,
+            )
+            HAudioWidgetUpdater.notifyPlaybackStateChanged(
+                context = context,
+                scope = scope,
+                track = current,
+                isPlaying = false,
+            )
+
+            controller?.let { mediaController ->
+                if (mediaController.mediaItemCount == 0) {
+                    applyRestoredQueueToController(mediaController)
+                }
+            }
+        }
+    }
+
+    private fun applyRestoredQueueToController(mediaController: MediaController) {
+        if (currentQueue.isEmpty()) return
+        val items = currentQueue.map { it.toMediaItem() }
+        val safeIdx = restoredStartIndex.coerceIn(0, items.lastIndex)
+        mediaController.repeatMode = when (_state.value.repeatMode) {
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+        }
+        mediaController.shuffleModeEnabled = _state.value.shuffleEnabled
+        mediaController.setMediaItems(items, safeIdx, restoredStartPositionMs)
+        mediaController.prepare()
+    }
+
+    private fun schedulePersistSession() {
+        val current = _state.value
+        val activeTrack = current.currentTrack ?: return
+        if (activeTrack.sourceId == "radio") return
+        val snapshot = PlaybackSessionSnapshot(
+            queueTrackIds = current.queue.map { it.id },
+            currentIndex = current.currentIndex.coerceAtLeast(0),
+            positionMs = current.positionMs.coerceAtLeast(0L),
+            repeatMode = current.repeatMode,
+            shuffleEnabled = current.shuffleEnabled,
+        )
+        if (snapshot.queueTrackIds.isEmpty()) return
+
+        persistSessionJob?.cancel()
+        persistSessionJob = scope.launch {
+            delay(SESSION_SAVE_DEBOUNCE_MS)
+            withContext(Dispatchers.IO) {
+                sessionRepository.saveSnapshot(snapshot)
+            }
+        }
+    }
+
     private fun AudioTrack.toMediaItem(): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
@@ -374,6 +506,7 @@ class Media3PlaybackController @Inject constructor(
 
     private companion object {
         private const val POSITION_UPDATE_INTERVAL_MS = 250L
+        private const val SESSION_SAVE_DEBOUNCE_MS = 1_000L
         private const val RESTART_THRESHOLD_MS = 3_000L
     }
 }

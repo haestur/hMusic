@@ -69,6 +69,16 @@ class HAudioPlaybackService : MediaLibraryService() {
                 trackDao.getTrackById(mediaId.removePrefix(HAudioMediaLibraryCallback.TRACK_PREFIX))?.toDomain()
             },
             remoteStreamResolver = remoteStreamResolver,
+            onStreamMetadataResolved = { mediaId, format, sampleRateHz, bitDepth, bitrateKbps ->
+                val cleanId = mediaId.removePrefix(HAudioMediaLibraryCallback.TRACK_PREFIX)
+                trackDao.updateTechnicalMetadata(
+                    id = cleanId,
+                    format = format,
+                    sampleRateHz = sampleRateHz,
+                    bitDepth = bitDepth,
+                    bitrateKbps = bitrateKbps,
+                )
+            },
             ioDispatcher = Dispatchers.IO,
         )
 

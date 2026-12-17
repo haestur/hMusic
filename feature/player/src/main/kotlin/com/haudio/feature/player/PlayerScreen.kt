@@ -167,27 +167,23 @@ public fun PlayerScreen(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp),
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(
-                onClick = onCollapseClick,
-                modifier = Modifier.align(Alignment.CenterStart),
-            ) {
+            IconButton(onClick = onCollapseClick) {
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Свернуть плеер",
                 )
             }
-            Text(
-                text = "Сейчас играет",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.Center),
-            )
-            Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 IconButton(onClick = { showSleepTimerSheet = true }) {
                     Icon(
                         imageVector = Icons.Rounded.Bedtime,
@@ -823,6 +819,7 @@ public fun MiniPlayerBar(
             ),
         shape = shape,
         tintColor = if (isGlass) effectiveGlassTint else MaterialTheme.colorScheme.surfaceContainerHigh,
+        enableBackdropBlur = true,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(

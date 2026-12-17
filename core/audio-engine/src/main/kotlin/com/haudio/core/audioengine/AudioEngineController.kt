@@ -241,19 +241,30 @@ public class AudioEngineController @Inject constructor(
     public fun probeFd(fd: Int): ProbedStreamMetadata? {
         return runCatching {
             nativeEngine.ensureLoaded()
-            val raw = nativeEngine.nativeProbeFd(fd)
-            if (raw.isBlank()) return@runCatching null
-            val parts = raw.split('|')
-            if (parts.size < 6) return@runCatching null
-            ProbedStreamMetadata(
-                codecName = parts[0],
-                sampleRateHz = parts[1].toIntOrNull() ?: 0,
-                bitDepth = parts[2].toIntOrNull() ?: 0,
-                channels = parts[3].toIntOrNull() ?: 0,
-                bitrateKbps = parts[4].toIntOrNull() ?: 0,
-                durationMs = parts[5].toLongOrNull() ?: 0L,
-            )
+            parseStreamMetadata(nativeEngine.nativeProbeFd(fd))
         }.getOrNull()
+    }
+
+    public fun getOpenStreamMetadata(): ProbedStreamMetadata? {
+        val handle = engineHandle.get()
+        if (handle == 0L) return null
+        return runCatching {
+            parseStreamMetadata(nativeEngine.nativeGetStreamMetadata(handle))
+        }.getOrNull()
+    }
+
+    private fun parseStreamMetadata(raw: String): ProbedStreamMetadata? {
+        if (raw.isBlank()) return null
+        val parts = raw.split('|')
+        if (parts.size < 6) return null
+        return ProbedStreamMetadata(
+            codecName = parts[0],
+            sampleRateHz = parts[1].toIntOrNull() ?: 0,
+            bitDepth = parts[2].toIntOrNull() ?: 0,
+            channels = parts[3].toIntOrNull() ?: 0,
+            bitrateKbps = parts[4].toIntOrNull() ?: 0,
+            durationMs = parts[5].toLongOrNull() ?: 0L,
+        )
     }
 
     public fun decodeAnalysisPcm(

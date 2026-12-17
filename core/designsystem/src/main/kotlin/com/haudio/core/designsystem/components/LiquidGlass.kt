@@ -45,6 +45,7 @@ public fun Modifier.liquidGlass(
     shape: Shape = RoundedCornerShape(24.dp),
     tintColor: Color? = null,
     blurRadius: Dp = 28.dp,
+    enableBackdropBlur: Boolean = false,
 ): Modifier {
     val visualStyle = LocalVisualStyle.current
     val hazeState = LocalHazeState.current
@@ -57,7 +58,11 @@ public fun Modifier.liquidGlass(
     }
 
     val effectiveTint = tintColor ?: surfaceContainer
-    val backdropModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null) {
+    val canUseHazeBackdrop = enableBackdropBlur &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        hazeState != null &&
+        blurRadius > 0.dp
+    val backdropModifier = if (canUseHazeBackdrop) {
         val alpha = if (isDark) 0.65f else 0.45f
         Modifier.hazeEffect(
             state = hazeState,
@@ -68,6 +73,8 @@ public fun Modifier.liquidGlass(
                 noiseFactor = 0.04f,
             ),
         )
+    } else if (!enableBackdropBlur) {
+        Modifier.background(effectiveTint.copy(alpha = if (isDark) 0.72f else 0.78f))
     } else {
         Modifier.background(
             brush = Brush.verticalGradient(
@@ -106,6 +113,7 @@ public fun HAudioGlassSurface(
     tintColor: Color? = null,
     tonalElevation: Dp = 2.dp,
     blurRadius: Dp = 28.dp,
+    enableBackdropBlur: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val visualStyle = LocalVisualStyle.current
@@ -117,6 +125,7 @@ public fun HAudioGlassSurface(
                     shape = shape,
                     tintColor = tintColor,
                     blurRadius = blurRadius,
+                    enableBackdropBlur = enableBackdropBlur,
                 ),
                 content = content,
             )
