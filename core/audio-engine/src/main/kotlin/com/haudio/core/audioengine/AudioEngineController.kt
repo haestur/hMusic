@@ -23,9 +23,12 @@ public data class DecodedAnalysisChunk(
 )
 
 @Singleton
-public class AudioEngineController @Inject constructor(
-    private val nativeEngine: NativeAudioEngine,
+public class AudioEngineController internal constructor(
+    private val nativeEngine: NativeAudioGateway,
 ) {
+    @Inject
+    public constructor(nativeEngine: NativeAudioEngine) : this(nativeEngine as NativeAudioGateway)
+
     private val engineHandle = AtomicLong(0L)
     private var latestDspSettings: DspSettings = DspSettings()
     private var latestReplayGainDb: Float = 0f
@@ -39,7 +42,7 @@ public class AudioEngineController @Inject constructor(
             applyDspSettings(latestDspSettings)
             created
         } else {
-            nativeEngine.nativeDestroy(created)
+            nativeEngine.destroy(created)
             engineHandle.get()
         }
     }
@@ -51,9 +54,9 @@ public class AudioEngineController @Inject constructor(
     ): Boolean {
         val handle = getOrCreateHandle()
         return if (cueStartMs > 0L || cueEndMs > 0L) {
-            nativeEngine.nativeOpenFdRange(handle, fd, cueStartMs, cueEndMs)
+            nativeEngine.openFdRange(handle, fd, cueStartMs, cueEndMs)
         } else {
-            nativeEngine.nativeOpenFd(handle, fd)
+            nativeEngine.openFd(handle, fd)
         }
     }
 
@@ -63,75 +66,75 @@ public class AudioEngineController @Inject constructor(
         cueEndMs: Long = 0L,
     ): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativeQueueNextFd(handle, fd, cueStartMs, cueEndMs)
+        return handle != 0L && nativeEngine.queueNextFd(handle, fd, cueStartMs, cueEndMs)
     }
 
     public fun clearNextFd() {
         val handle = engineHandle.get()
         if (handle != 0L) {
-            nativeEngine.nativeClearNextFd(handle)
+            nativeEngine.clearNextFd(handle)
         }
     }
 
     public fun play(): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativePlay(handle)
+        return handle != 0L && nativeEngine.play(handle)
     }
 
     public fun pause() {
         val handle = engineHandle.get()
         if (handle != 0L) {
-            nativeEngine.nativePause(handle)
+            nativeEngine.pause(handle)
         }
     }
 
     public fun seekTo(positionMs: Long): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativeSeekTo(handle, positionMs)
+        return handle != 0L && nativeEngine.seekTo(handle, positionMs)
     }
 
     public fun stop() {
         val handle = engineHandle.get()
         if (handle != 0L) {
-            nativeEngine.nativeStop(handle)
+            nativeEngine.stop(handle)
         }
     }
 
     public fun release() {
         val handle = engineHandle.getAndSet(0L)
         if (handle != 0L) {
-            nativeEngine.nativeDestroy(handle)
+            nativeEngine.destroy(handle)
         }
     }
 
     public fun getPositionMs(): Long {
         val handle = engineHandle.get()
-        return if (handle != 0L) nativeEngine.nativeGetPositionMs(handle) else 0L
+        return if (handle != 0L) nativeEngine.getPositionMs(handle) else 0L
     }
 
     public fun getDurationMs(): Long {
         val handle = engineHandle.get()
-        return if (handle != 0L) nativeEngine.nativeGetDurationMs(handle) else 0L
+        return if (handle != 0L) nativeEngine.getDurationMs(handle) else 0L
     }
 
     public fun isPlaying(): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativeIsPlaying(handle)
+        return handle != 0L && nativeEngine.isPlaying(handle)
     }
 
     public fun isTrackEnded(): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativeIsTrackEnded(handle)
+        return handle != 0L && nativeEngine.isTrackEnded(handle)
     }
 
     public fun consumeGaplessTransition(): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativeConsumeGaplessTransition(handle)
+        return handle != 0L && nativeEngine.consumeGaplessTransition(handle)
     }
 
     public fun isUsbDisconnected(): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativeIsUsbDisconnected(handle)
+        return handle != 0L && nativeEngine.isUsbDisconnected(handle)
     }
 
     public fun configureOutput(
@@ -142,7 +145,7 @@ public class AudioEngineController @Inject constructor(
     ) {
         latestBitPerfectStatus = statusLabel
         val handle = getOrCreateHandle()
-        nativeEngine.nativeSetOutputConfig(handle, modeCode, deviceId, exclusive)
+        nativeEngine.setOutputConfig(handle, modeCode, deviceId, exclusive)
     }
 
     public fun openUsbDac(
@@ -151,7 +154,7 @@ public class AudioEngineController @Inject constructor(
         sampleRateHz: Int,
     ): Boolean {
         val handle = getOrCreateHandle()
-        return nativeEngine.nativeOpenUsbDac(
+        return nativeEngine.openUsbDac(
             handle = handle,
             fd = fd,
             interfaceNumber = descriptor.interfaceNumber,
@@ -169,13 +172,13 @@ public class AudioEngineController @Inject constructor(
     public fun disconnectUsbDac() {
         val handle = engineHandle.get()
         if (handle != 0L) {
-            nativeEngine.nativeDisconnectUsbDac(handle)
+            nativeEngine.disconnectUsbDac(handle)
         }
     }
 
     public fun setUsbHardwareVolume(normalizedVolume: Double): Boolean {
         val handle = engineHandle.get()
-        return handle != 0L && nativeEngine.nativeSetUsbHardwareVolume(handle, normalizedVolume)
+        return handle != 0L && nativeEngine.setUsbHardwareVolume(handle, normalizedVolume)
     }
 
     public fun setPlaybackOptions(
@@ -186,7 +189,7 @@ public class AudioEngineController @Inject constructor(
     ) {
         val handle = engineHandle.get()
         if (handle != 0L) {
-            nativeEngine.nativeSetPlaybackOptions(
+            nativeEngine.setPlaybackOptions(
                 handle = handle,
                 gaplessEnabled = gaplessEnabled,
                 crossfadeMs = crossfadeMs,
@@ -205,7 +208,7 @@ public class AudioEngineController @Inject constructor(
         latestDspSettings = settings
         val handle = engineHandle.get()
         if (handle != 0L) {
-            nativeEngine.nativeUpdateDsp(
+            nativeEngine.updateDsp(
                 handle = handle,
                 eqEnabled = settings.eqEnabled,
                 preampDb = settings.preampDb.toDouble(),
@@ -215,7 +218,7 @@ public class AudioEngineController @Inject constructor(
             )
 
             val peq = settings.peqBands.take(DspSettings.MAX_PEQ_BANDS)
-            nativeEngine.nativeUpdateDspExtended(
+            nativeEngine.updateDspExtended(
                 handle = handle,
                 peqEnabled = settings.peqEnabled,
                 peqFreqsHz = peq.map { it.frequencyHz }.toFloatArray(),
@@ -228,7 +231,7 @@ public class AudioEngineController @Inject constructor(
                 replayGainDb = (settings.replayGainDb + latestReplayGainDb).toDouble(),
             )
 
-            nativeEngine.nativeSetPlaybackOptions(
+            nativeEngine.setPlaybackOptions(
                 handle = handle,
                 gaplessEnabled = true,
                 crossfadeMs = 0,
@@ -241,7 +244,7 @@ public class AudioEngineController @Inject constructor(
     public fun probeFd(fd: Int): ProbedStreamMetadata? {
         return runCatching {
             nativeEngine.ensureLoaded()
-            parseStreamMetadata(nativeEngine.nativeProbeFd(fd))
+            parseStreamMetadata(nativeEngine.probeFd(fd))
         }.getOrNull()
     }
 
@@ -249,7 +252,7 @@ public class AudioEngineController @Inject constructor(
         val handle = engineHandle.get()
         if (handle == 0L) return null
         return runCatching {
-            parseStreamMetadata(nativeEngine.nativeGetStreamMetadata(handle))
+            parseStreamMetadata(nativeEngine.getStreamMetadata(handle))
         }.getOrNull()
     }
 
@@ -274,7 +277,7 @@ public class AudioEngineController @Inject constructor(
     ): DecodedAnalysisChunk? {
         return runCatching {
             nativeEngine.ensureLoaded()
-            val raw = nativeEngine.nativeDecodeAnalysisPcm(fd, offsetMs, maxFrames)
+            val raw = nativeEngine.decodeAnalysisPcm(fd, offsetMs, maxFrames)
             if (raw.size <= 2) return@runCatching null
             DecodedAnalysisChunk(
                 sampleRateHz = raw[0].toInt().coerceAtLeast(8_000),
@@ -286,13 +289,13 @@ public class AudioEngineController @Inject constructor(
 
     public fun currentSignalPath(): SignalPath {
         val handle = engineHandle.get()
-        val isBitPerfect = if (handle != 0L) nativeEngine.nativeIsUsingBitPerfect(handle) else false
+        val isBitPerfect = if (handle != 0L) nativeEngine.isUsingBitPerfect(handle) else false
         val outputDesc = if (handle != 0L) {
-            nativeEngine.nativeGetSignalDescription(handle)
+            nativeEngine.getSignalDescription(handle)
         } else {
             runCatching {
                 nativeEngine.ensureLoaded()
-                "Oboe (${nativeEngine.nativeGetOboeVersion()}) • $latestBitPerfectStatus"
+                "Oboe (${nativeEngine.getOboeVersion()}) • $latestBitPerfectStatus"
             }.getOrDefault(latestBitPerfectStatus)
         }
         val stages = buildList {

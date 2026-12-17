@@ -28,16 +28,22 @@ public sealed interface TagWriteOutcome {
 }
 
 @Singleton
-public class TagRepository @Inject constructor(
-    private val nativeTagBridge: NativeTagBridge,
-    @ApplicationContext private val context: Context,
+public class TagRepository internal constructor(
+    private val tagBridge: TagBridge,
+    private val context: Context,
 ) {
+    @Inject
+    public constructor(
+        nativeTagBridge: NativeTagBridge,
+        @ApplicationContext context: Context,
+    ) : this(tagBridge = nativeTagBridge as TagBridge, context = context)
+
     public fun backendInfo(): String = runCatching {
-        nativeTagBridge.nativeGetBackendInfo()
+        tagBridge.getBackendInfo()
     }.getOrDefault("TagLib 1.13.1")
 
     public fun canEditTrack(track: AudioTrack): Boolean =
-        nativeTagBridge.nativeHasTagSupport(track.filePath.ifBlank { track.uri })
+        tagBridge.hasTagSupport(track.filePath.ifBlank { track.uri })
 
     public fun createBatchWritePermissionRequest(tracks: List<AudioTrack>): IntentSender? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
@@ -64,8 +70,8 @@ public class TagRepository @Inject constructor(
         val localFile = resolveReadableFile(track)
         if (localFile != null && localFile.exists()) {
             try {
-                val arr = nativeTagBridge.nativeReadTags(localFile.absolutePath)
-                val art = nativeTagBridge.nativeReadArtwork(localFile.absolutePath)
+                val arr = tagBridge.readTags(localFile.absolutePath)
+                val art = tagBridge.readArtwork(localFile.absolutePath)
                     .takeIf { it.isNotEmpty() }
                 return@withContext AudioTagMetadata(
                     title = arr.getOrNull(0)?.takeIf { it.isNotBlank() } ?: track.title,
@@ -116,7 +122,7 @@ public class TagRepository @Inject constructor(
                     "Не удалось прочитать исходный аудиофайл (${track.title})",
                 )
             try {
-                val wrote = nativeTagBridge.nativeWriteTagsAtomic(
+                val wrote = tagBridge.writeTagsAtomic(
                     filePath = stagingFile.absolutePath,
                     title = metadata.title,
                     artist = metadata.artist,
@@ -138,7 +144,7 @@ public class TagRepository @Inject constructor(
                 }
 
                 val verifyRead = runCatching {
-                    nativeTagBridge.nativeReadTags(stagingFile.absolutePath)
+                    tagBridge.readTags(stagingFile.absolutePath)
                 }.getOrNull()
                 if (verifyRead == null || verifyRead.isEmpty()) {
                     return@withContext TagWriteOutcome.Failure(
@@ -164,7 +170,7 @@ public class TagRepository @Inject constructor(
                 "Файл недоступен для прямой записи: ${track.filePath.ifBlank { track.uri }}",
             )
 
-        val wrote = nativeTagBridge.nativeWriteTagsAtomic(
+        val wrote = tagBridge.writeTagsAtomic(
             filePath = directFile.absolutePath,
             title = metadata.title,
             artist = metadata.artist,

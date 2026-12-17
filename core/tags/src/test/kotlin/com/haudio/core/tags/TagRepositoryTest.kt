@@ -26,7 +26,7 @@ class TagRepositoryTest {
     private lateinit var tempCacheDir: File
     private val context: Context = mockk(relaxed = true)
     private val contentResolver: ContentResolver = mockk(relaxed = true)
-    private val nativeTagBridge: NativeTagBridge = mockk(relaxed = true)
+    private val tagBridge: TagBridge = mockk(relaxed = true)
     private val mockedUri: Uri = mockk(relaxed = true)
 
     @BeforeEach
@@ -71,7 +71,7 @@ class TagRepositoryTest {
 
         var capturedStagingPath = ""
         every {
-            nativeTagBridge.nativeWriteTagsAtomic(
+            tagBridge.writeTagsAtomic(
                 filePath = any(),
                 title = any(),
                 artist = any(),
@@ -90,9 +90,9 @@ class TagRepositoryTest {
             capturedStagingPath = firstArg()
             true
         }
-        every { nativeTagBridge.nativeReadTags(any()) } returns arrayOf("Updated", "Artist", "Album")
+        every { tagBridge.readTags(any()) } returns arrayOf("Updated", "Artist", "Album")
 
-        val repository = TagRepository(nativeTagBridge = nativeTagBridge, context = context)
+        val repository = TagRepository(tagBridge = tagBridge, context = context)
         val track = AudioTrack(
             id = "ms_42",
             uri = "content://media/external/audio/media/42",
@@ -113,6 +113,6 @@ class TagRepositoryTest {
         assertTrue(capturedStagingPath.endsWith(".m4a"))
         assertTrue(!File(capturedStagingPath).exists())
         assertArrayEquals(sourceBytes, outputCapture.toByteArray())
-        verify(exactly = 1) { nativeTagBridge.nativeReadTags(capturedStagingPath) }
+        verify(exactly = 1) { tagBridge.readTags(capturedStagingPath) }
     }
 }

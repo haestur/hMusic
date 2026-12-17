@@ -10,11 +10,11 @@ class AudioEngineStreamMetadataTest {
 
     @Test
     fun `reads open FFmpeg stream metadata including M4A ALAC bit depth`() {
-        val nativeEngine: NativeAudioEngine = mockk(relaxed = true)
-        every { nativeEngine.create() } returns 1234L
-        every { nativeEngine.nativeGetStreamMetadata(1234L) } returns "alac|48000|24|2|804|210000"
+        val nativeGateway: NativeAudioGateway = mockk(relaxed = true)
+        every { nativeGateway.create() } returns 1234L
+        every { nativeGateway.getStreamMetadata(1234L) } returns "alac|48000|24|2|804|210000"
 
-        val controller = AudioEngineController(nativeEngine)
+        val controller = AudioEngineController(nativeGateway)
         controller.getOrCreateHandle()
 
         val metadata = controller.getOpenStreamMetadata()
