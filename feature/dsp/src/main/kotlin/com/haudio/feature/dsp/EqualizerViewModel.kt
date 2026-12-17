@@ -311,12 +311,12 @@ public class EqualizerViewModel @Inject constructor(
 
             EqualizerUiIntent.RefreshOutputRoute -> {
                 val route = runCatching { usbDacManager.resolveActiveOutputRoute() }.getOrNull()
-                localUiState.update { it.copy(activeOutputRoute = route) }
+                localUiState.update { it.copy(activeRoute = route) }
             }
 
             EqualizerUiIntent.BindCurrentToActiveDevice -> {
                 val route = runCatching { usbDacManager.resolveActiveOutputRoute() }.getOrNull() ?: return
-                localUiState.update { it.copy(activeOutputRoute = route) }
+                localUiState.update { it.copy(activeRoute = route) }
                 updateAndApply { current ->
                     val newProfile = DeviceEqProfile(
                         deviceKey = route.deviceKey,
