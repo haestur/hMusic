@@ -26,6 +26,7 @@ class AudioFormatFormatterTest {
             title = "HiRes",
             artist = "Artist",
             album = "Album",
+            durationMs = 180_000L,
             format = "FLAC",
             bitDepth = 24,
             sampleRateHz = 96_000,

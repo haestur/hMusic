@@ -54,6 +54,7 @@ class TagRepositoryTest {
             title = "Track",
             artist = "Artist",
             album = "Album",
+            durationMs = 180_000L,
             format = "ALAC",
         )
         assertEquals("m4a", TagRepository.resolveStagingExtension(base))
@@ -100,6 +101,7 @@ class TagRepositoryTest {
             title = "Original",
             artist = "Artist",
             album = "Album",
+            durationMs = 180_000L,
             format = "ALAC",
         )
         val meta = AudioTagMetadata(
