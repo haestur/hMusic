@@ -29,7 +29,7 @@ class CueSheetParserTest {
 
         val parsed = CueSheetParser.parse(cue)
         assertEquals("The Dark Side of the Moon", parsed.albumTitle)
-        assertEquals("Pink Floyd", parsed.albumPerformer)
+        assertEquals("Pink Floyd", parsed.performer)
         assertEquals(1973, parsed.year)
         assertEquals("Progressive Rock", parsed.genre)
         assertEquals(3, parsed.tracks.size)
@@ -49,7 +49,7 @@ class CueSheetParserTest {
             sampleRateHz = 44_100,
             bitDepth = 16,
         )
-        val expanded = CueSheetParser.expandTracks(imageTrack, parsed)
+        val expanded = CueSheetParser.expandTrackWithCue(imageTrack, parsed)
         assertEquals(3, expanded.size)
         assertEquals("Speak to Me", expanded[0].title)
         assertEquals(0L, expanded[0].cueStartMs)

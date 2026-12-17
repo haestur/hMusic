@@ -369,11 +369,8 @@ internal class AndroidMediaSourceReader @Inject constructor(
                     if (bitrateKbps == 0 && trackFormat.containsKey(MediaFormat.KEY_BIT_RATE)) {
                         bitrateKbps = trackFormat.getInteger(MediaFormat.KEY_BIT_RATE) / 1000
                     }
-                    if (bitDepth == 0 &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        trackFormat.containsKey(MediaFormat.KEY_BITS_PER_SAMPLE)
-                    ) {
-                        bitDepth = trackFormat.getInteger(MediaFormat.KEY_BITS_PER_SAMPLE)
+                    if (bitDepth == 0 && trackFormat.containsKey(KEY_BITS_PER_SAMPLE_COMPAT)) {
+                        bitDepth = trackFormat.getInteger(KEY_BITS_PER_SAMPLE_COMPAT)
                     }
                     if (bitDepth == 0 && trackFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                         val encoding = trackFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
@@ -465,6 +462,7 @@ internal class AndroidMediaSourceReader @Inject constructor(
     private companion object {
         private const val UNKNOWN_ARTIST = "Unknown Artist"
         private const val UNKNOWN_ALBUM = "Unknown Album"
+        private const val KEY_BITS_PER_SAMPLE_COMPAT = "bits-per-sample"
         private val ALBUM_ART_URI: Uri = Uri.parse("content://media/external/audio/albumart")
     }
 }
