@@ -59,13 +59,19 @@
 -keep class androidx.glance.** { *; }
 -dontwarn androidx.glance.**
 
-# SMBJ, Sardine-Android, SimpleXML, Ktor, OkHttp, Conscrypt, BouncyCastle
+# SMBJ, MBassador, Sardine-Android, SimpleXML, Ktor, OkHttp, Conscrypt, BouncyCastle
 -keep class com.hierynomus.** { *; }
+-keep class net.engio.mbassy.** { *; }
+-keepclassmembers class * {
+    @net.engio.mbassy.listener.Handler *;
+}
 -keep class com.thegrizzlylabs.** { *; }
 -keep class org.simpleframework.xml.** { *; }
 -dontwarn com.hierynomus.**
+-dontwarn net.engio.mbassy.**
 -dontwarn com.thegrizzlylabs.**
 -dontwarn org.simpleframework.xml.**
+-dontwarn javax.el.**
 -dontwarn org.ietf.jgss.**
 -dontwarn javax.naming.**
 -dontwarn javax.security.sasl.**
