@@ -124,7 +124,12 @@ jobs:
           mkdir -p build/release-apks
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/release.keystore
+            if [ ! -s app/release.keystore ]; then
+              echo "::error::Decoded app/release.keystore is empty."
+              rm -f app/release.keystore
+              exit 1
+            fi
             HAUDIO_KEYSTORE_PATH="$PWD/app/release.keystore" \
             HAUDIO_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
             HAUDIO_KEY_ALIAS="$KEY_ALIAS" \

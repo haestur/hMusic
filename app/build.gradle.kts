@@ -114,6 +114,11 @@ android {
     }
 }
 
+configurations.configureEach {
+    exclude(group = "xpp3", module = "xpp3")
+    exclude(group = "xmlpull", module = "xmlpull")
+}
+
 dependencies {
     implementation(projects.core.model)
     implementation(projects.core.sourceApi)
