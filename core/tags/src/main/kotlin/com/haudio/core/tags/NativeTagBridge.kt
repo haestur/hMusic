@@ -18,6 +18,11 @@ public class NativeTagBridge @Inject constructor() : TagBridge {
         return nativeGetBackendInfo()
     }
 
+    override fun getLastError(): String {
+        ensureLoaded()
+        return nativeGetLastError()
+    }
+
     override fun hasTagSupport(filePath: String): Boolean {
         ensureLoaded()
         return nativeHasTagSupport(filePath)
@@ -67,6 +72,8 @@ public class NativeTagBridge @Inject constructor() : TagBridge {
     }
 
     public external fun nativeGetBackendInfo(): String
+
+    public external fun nativeGetLastError(): String
 
     public external fun nativeHasTagSupport(filePath: String): Boolean
 

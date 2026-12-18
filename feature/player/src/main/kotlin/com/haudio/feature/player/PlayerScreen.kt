@@ -134,7 +134,7 @@ public fun PlayerScreen(
     val playback = state.playbackState
     val track = playback.currentTrack
     val defaultAccent = MaterialTheme.colorScheme.primaryContainer
-    var extractedColor by remember(track?.id) { mutableStateOf(defaultAccent) }
+    var extractedColor by remember(track?.id, track?.coverVersion) { mutableStateOf(defaultAccent) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     val animatedAccent by animateColorAsState(
         targetValue = extractedColor,
@@ -268,6 +268,8 @@ public fun PlayerScreen(
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
                                             .data(track.albumArtUri)
+                                            .memoryCacheKey("${track.albumArtUri}_${track.coverVersion}")
+                                            .diskCacheKey("${track.albumArtUri}_${track.coverVersion}")
                                             .allowHardware(false)
                                             .build(),
                                         contentDescription = track.title,
@@ -369,6 +371,8 @@ public fun PlayerScreen(
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(track.albumArtUri)
+                                        .memoryCacheKey("${track.albumArtUri}_${track.coverVersion}")
+                                        .diskCacheKey("${track.albumArtUri}_${track.coverVersion}")
                                         .allowHardware(false)
                                         .build(),
                                     contentDescription = track.title,
@@ -784,7 +788,7 @@ public fun MiniPlayerBar(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val defaultTint = MaterialTheme.colorScheme.surfaceContainerHigh
-    var extractedArtworkColor by remember(track.id) { mutableStateOf<Color?>(null) }
+    var extractedArtworkColor by remember(track.id, track.coverVersion) { mutableStateOf<Color?>(null) }
     val effectiveGlassTint = extractedArtworkColor?.let { lerp(defaultTint, it, 0.30f) } ?: defaultTint
 
     val shape = if (isGlass) RoundedCornerShape(24.dp) else HAudioShapeTokens.MiniPlayer
@@ -844,6 +848,8 @@ public fun MiniPlayerBar(
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(track.albumArtUri)
+                                .memoryCacheKey("${track.albumArtUri}_${track.coverVersion}")
+                                .diskCacheKey("${track.albumArtUri}_${track.coverVersion}")
                                 .allowHardware(false)
                                 .build(),
                             contentDescription = track.title,

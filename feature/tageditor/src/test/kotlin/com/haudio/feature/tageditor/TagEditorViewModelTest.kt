@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import app.cash.turbine.test
+import com.haudio.core.audioengine.PlaybackController
 import com.haudio.core.database.dao.TrackDao
 import com.haudio.core.database.entity.TrackEntity
 import com.haudio.core.model.Album
@@ -16,6 +17,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -39,6 +41,7 @@ class TagEditorViewModelTest {
 
     private val tagRepository: TagRepository = mockk(relaxed = true)
     private val trackDao: TrackDao = mockk(relaxed = true)
+    private val playbackController: PlaybackController = mockk(relaxed = true)
 
     @BeforeEach
     fun setUp() {
@@ -90,8 +93,10 @@ class TagEditorViewModelTest {
                 )
             }
             coVerify(exactly = 1) {
-                trackDao.upsertAll(match { it.size == 1 && it.first().title == "New Title" })
+                trackDao.upsertAll(match { it.size == 1 && it.first().title == "New Title" && it.first().coverVersion > 0L })
             }
+            verify(exactly = 1) { playbackController.refreshTrackMetadata("t1") }
+            assertTrue(saved.lastSavedEpochMs > 0L)
 
             cancelAndIgnoreRemainingEvents()
         }
@@ -208,6 +213,7 @@ class TagEditorViewModelTest {
                 ),
                 tagRepository = tagRepository,
                 trackDao = trackDao,
+                playbackController = playbackController,
                 ioDispatcher = testDispatcher,
             ) as T
         }

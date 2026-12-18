@@ -33,6 +33,7 @@ public fun TrackEntity.toDomain(): AudioTrack = AudioTrack(
     replayGainPeak = replayGainPeak,
     cueStartMs = cueStartMs,
     cueEndMs = cueEndMs,
+    coverVersion = coverVersion,
 )
 
 public fun AudioTrack.toEntity(): TrackEntity = TrackEntity(
@@ -61,6 +62,7 @@ public fun AudioTrack.toEntity(): TrackEntity = TrackEntity(
     replayGainPeak = replayGainPeak,
     cueStartMs = cueStartMs,
     cueEndMs = cueEndMs,
+    coverVersion = coverVersion,
 )
 
 public fun PlaylistWithTrackCount.toDomain(artworkUris: List<String> = emptyList()): Playlist = Playlist(

@@ -138,9 +138,9 @@ public class TagRepository internal constructor(
                     removeArtwork = metadata.removeArtwork,
                 )
                 if (!wrote || !stagingFile.exists() || stagingFile.length() == 0L) {
-                    return@withContext TagWriteOutcome.Failure(
-                        "TagLib не смог записать теги в формат .$ext",
-                    )
+                    val nativeReason = tagBridge.getLastError().trim()
+                    val detail = nativeReason.ifBlank { "не удалось записать теги в формат .$ext" }
+                    return@withContext TagWriteOutcome.Failure("TagLib ($detail)")
                 }
 
                 val verifyRead = runCatching {
@@ -189,7 +189,8 @@ public class TagRepository internal constructor(
             scanUpdatedFilePathIfLocal(directFile.absolutePath)
             TagWriteOutcome.Success
         } else {
-            TagWriteOutcome.Failure("TagLib не смог обновить файл ${directFile.name}")
+            val detail = tagBridge.getLastError().trim().ifBlank { "не удалось обновить файл ${directFile.name}" }
+            TagWriteOutcome.Failure("TagLib ($detail)")
         }
     }
 
@@ -289,8 +290,49 @@ public class TagRepository internal constructor(
                 output.flush()
             }
         }
-        file.takeIf { it.exists() && it.length() > 0L }
+        file.setReadable(true, true)
+        file.setWritable(true, true)
+        file.takeIf { it.exists() && it.length() > 0L }?.let { written ->
+            adjustExtensionFromMagicHeader(written)
+        }
     }.getOrNull()
+
+    private fun adjustExtensionFromMagicHeader(file: File): File {
+        val detectedExt = detectExtensionFromMagicBytes(file) ?: return file
+        if (file.extension.equals(detectedExt, ignoreCase = true)) return file
+        val renamed = File(file.parentFile, "${file.nameWithoutExtension}.$detectedExt")
+        return if (file.renameTo(renamed)) {
+            renamed.apply {
+                setReadable(true, true)
+                setWritable(true, true)
+            }
+        } else {
+            file
+        }
+    }
+
+    private fun detectExtensionFromMagicBytes(file: File): String? {
+        val header = ByteArray(12)
+        val read = runCatching {
+            file.inputStream().use { it.read(header) }
+        }.getOrDefault(0)
+        if (read < 4) return null
+        val fourCC = String(header, 0, 4, Charsets.US_ASCII)
+        return when {
+            fourCC == "fLaC" -> "flac"
+            fourCC == "OggS" -> null // keep ogg or opus as named
+            fourCC == "RIFF" -> "wav"
+            fourCC == "FORM" -> "aiff"
+            fourCC == "MAC " -> "ape"
+            fourCC == "wvpk" -> "wv"
+            read >= 8 && String(header, 4, 4, Charsets.US_ASCII) == "ftyp" -> "m4a"
+            header[0] == 'I'.code.toByte() && header[1] == 'D'.code.toByte() && header[2] == '3'.code.toByte() -> "mp3"
+            (header[0].toInt() and 0xFF) == 0xFF &&
+                (header[1].toInt() and 0xE0) == 0xE0 &&
+                !file.extension.equals("aac", ignoreCase = true) -> "mp3"
+            else -> null
+        }
+    }
 
     public companion object {
         private const val STAGING_DIR_NAME = "tag_staging"

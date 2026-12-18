@@ -41,6 +41,8 @@ public interface PlaybackController {
 
     public fun setSleepAfterCurrentTrack(enabled: Boolean) {}
 
+    public fun refreshTrackMetadata(trackId: String) {}
+
     private companion object {
         private val DEFAULT_SLEEP_TIMER_FLOW: StateFlow<SleepTimerState> =
             MutableStateFlow(SleepTimerState())

@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import com.haudio.artwork.ArtworkBitmapHelper
 import com.haudio.core.audioengine.AudioEngineController
 import com.haudio.core.audioengine.BitPerfectAudioHelper
 import com.haudio.core.audioengine.UsbDacManager
@@ -53,6 +54,9 @@ class HAudioPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var remoteStreamResolver: RemoteStreamResolver
 
+    @Inject
+    lateinit var artworkBitmapHelper: ArtworkBitmapHelper
+
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -78,6 +82,9 @@ class HAudioPlaybackService : MediaLibraryService() {
                     bitDepth = bitDepth,
                     bitrateKbps = bitrateKbps,
                 )
+            },
+            loadArtworkData = { track ->
+                artworkBitmapHelper.loadNotificationArtworkJpeg(track, maxDimensionPx = 512)
             },
             ioDispatcher = Dispatchers.IO,
         )

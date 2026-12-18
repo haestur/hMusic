@@ -13,6 +13,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.haudio.artwork.ArtworkBitmapHelper
 import com.haudio.core.audioengine.PlaybackController
 import com.haudio.core.database.dao.TrackDao
 import com.haudio.core.database.mapper.toDomain
@@ -23,6 +24,7 @@ import com.haudio.core.model.RepeatMode
 import com.haudio.core.model.SleepTimerState
 import com.haudio.widget.HAudioWidgetUpdater
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,13 +41,33 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class Media3PlaybackController @Inject constructor(
-    @ApplicationContext private val context: Context,
+class Media3PlaybackController internal constructor(
+    private val context: Context,
     private val trackDao: TrackDao,
     private val sessionRepository: DataStorePlaybackSessionRepository,
+    private val artworkBitmapHelper: ArtworkBitmapHelper,
+    connectOnInit: Boolean = true,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : PlaybackController {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        trackDao: TrackDao,
+        sessionRepository: DataStorePlaybackSessionRepository,
+        artworkBitmapHelper: ArtworkBitmapHelper,
+    ) : this(
+        context = context,
+        trackDao = trackDao,
+        sessionRepository = sessionRepository,
+        artworkBitmapHelper = artworkBitmapHelper,
+        connectOnInit = true,
+        ioDispatcher = Dispatchers.IO,
+        mainDispatcher = Dispatchers.Main.immediate,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
@@ -110,8 +132,19 @@ class Media3PlaybackController @Inject constructor(
     }
 
     init {
-        restoreLastSession()
-        connectController()
+        if (connectOnInit) {
+            restoreLastSession()
+            connectController()
+        }
+    }
+
+    internal fun setStateAndControllerForTest(
+        playbackState: PlaybackState,
+        mediaController: MediaController?,
+    ) {
+        currentQueue = playbackState.queue
+        _state.value = playbackState
+        controller = mediaController
     }
 
     override fun playQueue(
@@ -286,6 +319,67 @@ class Media3PlaybackController @Inject constructor(
         )
     }
 
+    override fun refreshTrackMetadata(trackId: String) {
+        if (trackId.isBlank()) return
+        scope.launch {
+            val updatedTrack = withContext(ioDispatcher) {
+                trackDao.getTrackById(trackId)?.toDomain()
+            } ?: return@launch
+
+            val artworkJpeg = withContext(ioDispatcher) {
+                artworkBitmapHelper.loadNotificationArtworkJpeg(updatedTrack, maxDimensionPx = 512)
+            }
+
+            val updatedIndices = mutableListOf<Int>()
+            val mutableQueue = currentQueue.toMutableList()
+            for (idx in mutableQueue.indices) {
+                if (mutableQueue[idx].id == trackId) {
+                    mutableQueue[idx] = updatedTrack
+                    updatedIndices += idx
+                }
+            }
+            if (updatedIndices.isNotEmpty()) {
+                currentQueue = mutableQueue
+                val refreshedItem = updatedTrack.toMediaItem(artworkJpeg)
+                controller?.let { mediaController ->
+                    updatedIndices.forEach { idx ->
+                        if (idx < mediaController.mediaItemCount) {
+                            mediaController.replaceMediaItem(idx, refreshedItem)
+                        }
+                    }
+                }
+                _state.update { prev ->
+                    val newCurrent = if (prev.currentTrack?.id == trackId) updatedTrack else prev.currentTrack
+                    prev.copy(
+                        currentTrack = newCurrent,
+                        queue = currentQueue,
+                    )
+                }
+                val current = _state.value.currentTrack
+                if (current != null && current.id == trackId) {
+                    HAudioWidgetUpdater.notifyPlaybackStateChanged(
+                        context = context,
+                        scope = scope,
+                        track = updatedTrack,
+                        isPlaying = _state.value.isPlaying,
+                        artworkBitmapHelper = artworkBitmapHelper,
+                        forceCoverRefresh = true,
+                    )
+                }
+            } else if (_state.value.currentTrack?.id == trackId) {
+                _state.update { it.copy(currentTrack = updatedTrack) }
+                HAudioWidgetUpdater.notifyPlaybackStateChanged(
+                    context = context,
+                    scope = scope,
+                    track = updatedTrack,
+                    isPlaying = _state.value.isPlaying,
+                    artworkBitmapHelper = artworkBitmapHelper,
+                    forceCoverRefresh = true,
+                )
+            }
+        }
+    }
+
     private fun connectController() {
         val sessionToken = SessionToken(
             context,
@@ -405,17 +499,18 @@ class Media3PlaybackController @Inject constructor(
             scope = scope,
             track = track,
             isPlaying = active.isPlaying,
+            artworkBitmapHelper = artworkBitmapHelper,
         )
     }
 
     private fun restoreLastSession() {
         scope.launch {
-            val snapshot = withContext(Dispatchers.IO) {
+            val snapshot = withContext(ioDispatcher) {
                 sessionRepository.loadSnapshot()
             } ?: return@launch
 
             if (snapshot.queueTrackIds.isEmpty()) return@launch
-            val resolvedTracks = withContext(Dispatchers.IO) {
+            val resolvedTracks = withContext(ioDispatcher) {
                 snapshot.queueTrackIds.mapNotNull { id -> trackDao.getTrackById(id)?.toDomain() }
             }
             if (resolvedTracks.isEmpty() || currentQueue.isNotEmpty()) return@launch
@@ -443,6 +538,7 @@ class Media3PlaybackController @Inject constructor(
                 scope = scope,
                 track = current,
                 isPlaying = false,
+                artworkBitmapHelper = artworkBitmapHelper,
             )
 
             controller?.let { mediaController ->
@@ -483,24 +579,26 @@ class Media3PlaybackController @Inject constructor(
         persistSessionJob?.cancel()
         persistSessionJob = scope.launch {
             delay(SESSION_SAVE_DEBOUNCE_MS)
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 sessionRepository.saveSnapshot(snapshot)
             }
         }
     }
 
-    private fun AudioTrack.toMediaItem(): MediaItem {
-        val metadata = MediaMetadata.Builder()
+    private fun AudioTrack.toMediaItem(artworkJpeg: ByteArray? = null): MediaItem {
+        val metaBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
             .setArtworkUri(albumArtUri?.let(Uri::parse))
-            .build()
+        if (artworkJpeg != null && artworkJpeg.isNotEmpty()) {
+            metaBuilder.setArtworkData(artworkJpeg, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
 
         return MediaItem.Builder()
             .setMediaId(id)
             .setUri(Uri.parse(uri))
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(metaBuilder.build())
             .build()
     }
 

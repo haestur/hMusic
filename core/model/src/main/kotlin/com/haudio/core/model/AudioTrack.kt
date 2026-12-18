@@ -29,6 +29,7 @@ public data class AudioTrack(
     public val replayGainPeak: Float? = null,
     public val cueStartMs: Long = 0L,
     public val cueEndMs: Long = 0L,
+    public val coverVersion: Long = 0L,
 ) {
     public companion object {
         public const val LOCAL_SOURCE_ID: String = "local"

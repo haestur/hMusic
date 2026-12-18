@@ -52,6 +52,7 @@ class HAudioNativePlayer(
     private val resolveTrackMetadata: suspend (mediaId: String, uri: Uri?) -> AudioTrack?,
     private val remoteStreamResolver: RemoteStreamResolver? = null,
     private val onStreamMetadataResolved: (suspend (mediaId: String, format: String, sampleRateHz: Int, bitDepth: Int, bitrateKbps: Int) -> Unit)? = null,
+    private val loadArtworkData: (suspend (AudioTrack) -> ByteArray?)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
@@ -340,6 +341,27 @@ class HAudioNativePlayer(
         return Futures.immediateVoidFuture()
     }
 
+    override fun handleReplaceMediaItems(
+        fromIndex: Int,
+        toIndex: Int,
+        mediaItems: List<MediaItem>,
+    ): ListenableFuture<*> {
+        if (queue.isEmpty() || fromIndex < 0 || toIndex > queue.size || toIndex < fromIndex) {
+            return Futures.immediateVoidFuture()
+        }
+        val replaceCount = toIndex - fromIndex
+        if (replaceCount == mediaItems.size) {
+            for (offset in 0 until replaceCount) {
+                val targetIdx = fromIndex + offset
+                val oldEntry = queue[targetIdx]
+                val incoming = mediaItems[offset]
+                queue[targetIdx] = oldEntry.copy(mediaItem = incoming)
+            }
+            invalidateState()
+        }
+        return Futures.immediateVoidFuture()
+    }
+
     override fun handlePrepare(): ListenableFuture<*> {
         if (queue.isEmpty()) {
             currentPlaybackState = Player.STATE_ENDED
@@ -552,10 +574,12 @@ class HAudioNativePlayer(
                                 probed.bitrateKbps,
                             )
                         }
+                        val artworkJpeg = domainTrack?.let { loadArtworkData?.invoke(it) }
                         OpenResult.Success(
                             durationMs = decodedDuration,
                             probed = probed,
                             resolvedFormat = resolvedFormat,
+                            artworkJpeg = artworkJpeg,
                         )
                     }
                 }
@@ -569,6 +593,7 @@ class HAudioNativePlayer(
                                 item = existingEntry.mediaItem,
                                 format = openResult.resolvedFormat,
                                 probed = openResult.probed,
+                                artworkJpeg = openResult.artworkJpeg,
                             )
                             queue[updatedIndex] = existingEntry.copy(
                                 mediaItem = updatedItem,
@@ -957,8 +982,9 @@ class HAudioNativePlayer(
         item: MediaItem,
         format: String,
         probed: ProbedStreamMetadata?,
+        artworkJpeg: ByteArray? = null,
     ): MediaItem {
-        if (probed == null && format.isBlank()) return item
+        if (probed == null && format.isBlank() && artworkJpeg == null) return item
         val meta = item.mediaMetadata
         val mergedExtras = Bundle(meta.extras ?: Bundle()).apply {
             if (format.isNotBlank()) putString(EXTRA_FORMAT, format)
@@ -968,8 +994,12 @@ class HAudioNativePlayer(
                 if (probed.bitrateKbps > 0) putInt(EXTRA_BITRATE, probed.bitrateKbps)
             }
         }
+        val metaBuilder = meta.buildUpon().setExtras(mergedExtras)
+        if (artworkJpeg != null && artworkJpeg.isNotEmpty()) {
+            metaBuilder.setArtworkData(artworkJpeg, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
         return item.buildUpon()
-            .setMediaMetadata(meta.buildUpon().setExtras(mergedExtras).build())
+            .setMediaMetadata(metaBuilder.build())
             .build()
     }
 
@@ -978,6 +1008,7 @@ class HAudioNativePlayer(
             val durationMs: Long,
             val probed: ProbedStreamMetadata? = null,
             val resolvedFormat: String = "",
+            val artworkJpeg: ByteArray? = null,
         ) : OpenResult
 
         data object Failed : OpenResult

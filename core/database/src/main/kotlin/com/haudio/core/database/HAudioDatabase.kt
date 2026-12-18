@@ -23,7 +23,7 @@ import com.haudio.core.database.entity.WatchedFolderEntity
         NetworkSourceEntity::class,
         RadioStationEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 public abstract class HAudioDatabase : RoomDatabase() {

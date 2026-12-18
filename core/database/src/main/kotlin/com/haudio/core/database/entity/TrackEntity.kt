@@ -66,4 +66,6 @@ public data class TrackEntity(
     public val cueStartMs: Long = 0L,
     @ColumnInfo(name = "cue_end_ms")
     public val cueEndMs: Long = 0L,
+    @ColumnInfo(name = "cover_version")
+    public val coverVersion: Long = 0L,
 )

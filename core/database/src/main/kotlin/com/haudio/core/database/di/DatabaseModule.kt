@@ -2,6 +2,8 @@ package com.haudio.core.database.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.haudio.core.database.HAudioDatabase
 import com.haudio.core.database.dao.FolderDao
 import com.haudio.core.database.dao.NetworkSourceDao
@@ -19,6 +21,12 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 public object DatabaseModule {
 
+    private val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE tracks ADD COLUMN cover_version INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     @Provides
     @Singleton
     public fun provideDatabase(
@@ -27,7 +35,10 @@ public object DatabaseModule {
         context = context,
         klass = HAudioDatabase::class.java,
         name = "haudio.db",
-    ).fallbackToDestructiveMigration().build()
+    )
+        .addMigrations(MIGRATION_3_4)
+        .fallbackToDestructiveMigration()
+        .build()
 
     @Provides
     public fun provideTrackDao(database: HAudioDatabase): TrackDao = database.trackDao()

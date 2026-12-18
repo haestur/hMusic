@@ -2,6 +2,7 @@ package com.haudio.core.tags
 
 public interface TagBridge {
     public fun getBackendInfo(): String
+    public fun getLastError(): String = ""
     public fun hasTagSupport(filePath: String): Boolean
     public fun readTags(filePath: String): Array<String>
     public fun readArtwork(filePath: String): ByteArray

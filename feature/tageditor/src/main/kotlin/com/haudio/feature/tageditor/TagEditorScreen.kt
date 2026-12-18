@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.SingletonImageLoader
 import com.haudio.core.designsystem.components.HAudioGlassScaffold
 import com.haudio.core.designsystem.components.HAudioGlassSurface
 import com.haudio.core.designsystem.components.HAudioTopBar
@@ -91,6 +92,20 @@ public fun TagEditorRoute(
     LaunchedEffect(state.pendingWritePermissionSender) {
         val sender = state.pendingWritePermissionSender ?: return@LaunchedEffect
         writePermissionLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    }
+
+    LaunchedEffect(state.lastSavedEpochMs) {
+        if (state.lastSavedEpochMs > 0L) {
+            runCatching {
+                val loader = SingletonImageLoader.get(context)
+                loader.memoryCache?.clear()
+                state.targetTracks.forEach { t ->
+                    listOfNotNull(t.uri, t.albumArtUri).distinct().forEach { key ->
+                        loader.diskCache?.remove(key)
+                    }
+                }
+            }
+        }
     }
 
     TagEditorScreen(

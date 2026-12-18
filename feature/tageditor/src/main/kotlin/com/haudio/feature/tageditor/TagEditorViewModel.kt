@@ -7,6 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.haudio.core.audioengine.PlaybackController
 import com.haudio.core.database.dao.TrackDao
 import com.haudio.core.database.mapper.toDomain
 import com.haudio.core.database.mapper.toEntity
@@ -54,6 +55,7 @@ public data class TagEditorUiState(
     public val isSaving: Boolean = false,
     public val saveResultMessage: String? = null,
     public val pendingWritePermissionSender: IntentSender? = null,
+    public val lastSavedEpochMs: Long = 0L,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -78,6 +80,7 @@ public data class TagEditorUiState(
             isSaving == other.isSaving &&
             saveResultMessage == other.saveResultMessage &&
             pendingWritePermissionSender == other.pendingWritePermissionSender &&
+            lastSavedEpochMs == other.lastSavedEpochMs &&
             artworkBytes.contentEquals(other.artworkBytes)
     }
 
@@ -102,6 +105,7 @@ public data class TagEditorUiState(
         result = 31 * result + isSaving.hashCode()
         result = 31 * result + (saveResultMessage?.hashCode() ?: 0)
         result = 31 * result + (pendingWritePermissionSender?.hashCode() ?: 0)
+        result = 31 * result + lastSavedEpochMs.hashCode()
         result = 31 * result + (artworkBytes?.contentHashCode() ?: 0)
         return result
     }
@@ -140,6 +144,7 @@ public class TagEditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val tagRepository: TagRepository,
     private val trackDao: TrackDao,
+    private val playbackController: PlaybackController,
     @TagEditorIoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -307,6 +312,7 @@ public class TagEditorViewModel @Inject constructor(
             val failureReasons = mutableListOf<String>()
             val updatedDbTracks = mutableListOf<AudioTrack>()
 
+            val saveTimestamp = System.currentTimeMillis()
             withContext(ioDispatcher) {
                 for (track in current.targetTracks) {
                     val meta = AudioTagMetadata(
@@ -340,6 +346,7 @@ public class TagEditorViewModel @Inject constructor(
                                     finalArtworkBytes != null -> track.uri
                                     else -> track.albumArtUri
                                 },
+                                coverVersion = saveTimestamp,
                             )
                         }
 
@@ -359,6 +366,12 @@ public class TagEditorViewModel @Inject constructor(
                 }
                 if (updatedDbTracks.isNotEmpty()) {
                     trackDao.upsertAll(updatedDbTracks.map { it.toEntity() })
+                }
+            }
+
+            if (updatedDbTracks.isNotEmpty()) {
+                updatedDbTracks.forEach { updated ->
+                    playbackController.refreshTrackMetadata(updated.id)
                 }
             }
 
@@ -382,6 +395,7 @@ public class TagEditorViewModel @Inject constructor(
                     },
                     artworkBytes = finalArtworkBytes,
                     artworkInfo = describeArtworkBytes(finalArtworkBytes),
+                    lastSavedEpochMs = if (updatedDbTracks.isNotEmpty()) saveTimestamp else it.lastSavedEpochMs,
                     saveResultMessage = when {
                         successCount == current.targetTracks.size ->
                             "Сохранено атомарно ($successCount трек.)"

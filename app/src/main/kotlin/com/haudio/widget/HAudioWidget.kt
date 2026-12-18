@@ -1,6 +1,7 @@
 package com.haudio.widget
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -9,6 +10,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.layout.ContentScale
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
@@ -39,6 +41,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -52,6 +55,15 @@ class HAudioWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = HAudioWidgetUpdater.readSnapshot(context)
+        val coverBitmap = runCatching {
+            val file = File(snapshot.coverFilePath)
+            if (file.exists() && file.length() > 0L) {
+                BitmapFactory.decodeFile(file.absolutePath)
+            } else {
+                null
+            }
+        }.getOrNull()
+
         provideContent {
             GlanceTheme {
                 Row(
@@ -60,9 +72,37 @@ class HAudioWidget : GlanceAppWidget() {
                         .cornerRadius(20.dp)
                         .background(GlanceTheme.colors.surfaceVariant)
                         .clickable(actionStartActivity<MainActivity>())
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier = GlanceModifier
+                            .size(48.dp)
+                            .cornerRadius(12.dp)
+                            .background(GlanceTheme.colors.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (coverBitmap != null) {
+                            Image(
+                                provider = ImageProvider(coverBitmap),
+                                contentDescription = snapshot.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = GlanceModifier
+                                    .fillMaxSize()
+                                    .cornerRadius(12.dp),
+                            )
+                        } else {
+                            Image(
+                                provider = ImageProvider(R.drawable.ic_tile_music),
+                                contentDescription = snapshot.title,
+                                colorFilter = ColorFilter.tint(GlanceTheme.colors.onSecondaryContainer),
+                                modifier = GlanceModifier.size(24.dp),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = GlanceModifier.width(10.dp))
+
                     Column(
                         modifier = GlanceModifier.defaultWeight(),
                     ) {
